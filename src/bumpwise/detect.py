@@ -17,7 +17,7 @@ _REQUIREMENTS_RE = re.compile(r"^requirements.*\.txt$")
 _EXACT_NAMES = {"pyproject.toml", "poetry.lock", "uv.lock", "Pipfile.lock"}
 _LOCK_NAMES = {"poetry.lock", "uv.lock", "Pipfile.lock"}
 _COMMENT_RE = re.compile(r"(^|\s)#.*$")
-_POETRY_VERSION_RE = re.compile(r"\d+(?:\.\d+)*[^,\s]*")
+_POETRY_VERSION_RE = re.compile(r"\d+(?:\.\d+)*[^,\s|]*")
 
 
 @dataclass(frozen=True)
@@ -134,8 +134,19 @@ def _parse_toml_lock(text: str) -> dict[str, str]:
     for pkg in tomllib.loads(text).get("package", []):
         name, version = pkg.get("name"), pkg.get("version")
         if isinstance(name, str) and isinstance(version, str):
-            result[normalize_name(name)] = version
+            key = normalize_name(name)
+            # A lock may hold several versions of one package (per Python version or
+            # marker); compare the highest one on both sides.
+            if key not in result or _version_key(version) > _version_key(result[key]):
+                result[key] = version
     return result
+
+
+def _version_key(version: str) -> tuple[int, Version | str]:
+    try:
+        return (1, Version(version))
+    except InvalidVersion:
+        return (0, version)
 
 
 def _parse_pipfile_lock(text: str) -> dict[str, str]:
@@ -174,16 +185,18 @@ def _changed(old: str, new: str) -> bool:
 
 def detect_updates(changes: list[FileChange]) -> list[PackageUpdate]:
     candidates: list[tuple[bool, PackageUpdate]] = []
+    locked: set[str] = set()  # names pinned by a lock file of this diff
     for change in changes:
         if change.old is None or change.new is None or not is_dependency_file(change.path):
             continue
         old = parse_versions(change.path, change.old)
         new = parse_versions(change.path, change.new)
         lock = _is_lock(change.path)
+        if lock:
+            locked.update(new)
         for name, old_version in old.items():
             new_version = new.get(name)
             if new_version is not None and _changed(old_version, new_version):
                 candidates.append((lock, PackageUpdate(name, old_version, new_version)))
-    locked = {u.name for is_lock, u in candidates if is_lock}
     updates = {u for is_lock, u in candidates if is_lock or u.name not in locked}
     return sorted(updates, key=lambda u: (u.name, u.old, u.new))
