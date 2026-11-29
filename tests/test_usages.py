@@ -1,3 +1,5 @@
+from pathlib import Path
+
 from bumpwise.models import Location
 from bumpwise.usages import default_import_name, index_usages
 
@@ -71,3 +73,19 @@ def test_excluded_dirs_at_depth_and_posix_paths(tmp_path):
 
 def test_default_import_name():
     assert default_import_name("Flask-SQLAlchemy") == "flask_sqlalchemy"
+
+
+def test_unreadable_files_go_to_unparsed(tmp_path, monkeypatch):
+    (tmp_path / "bad.py").write_text("import pydantic\n")
+    (tmp_path / "ok.py").write_text("import pydantic\npydantic.BaseModel\n")
+    original = Path.read_bytes
+
+    def flaky(self):
+        if self.name == "bad.py":
+            raise PermissionError("denied")
+        return original(self)
+
+    monkeypatch.setattr(Path, "read_bytes", flaky)
+    idx = index_usages(tmp_path, "pydantic")
+    assert idx.unparsed == ["bad.py"]
+    assert "pydantic.BaseModel" in qn(idx)

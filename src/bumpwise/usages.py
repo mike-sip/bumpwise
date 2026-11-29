@@ -172,7 +172,7 @@ def index_usages(root: Path, import_name: str) -> UsageIndex:
         try:
             text = _read_source(path)
             tree = ast.parse(text)
-        except (SyntaxError, UnicodeDecodeError, ValueError):
+        except (SyntaxError, UnicodeDecodeError, ValueError, OSError, RecursionError):
             index.unparsed.append(rel)
             continue
         visitor = _Visitor(import_name, rel, text.splitlines())
