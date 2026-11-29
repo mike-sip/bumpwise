@@ -56,6 +56,7 @@ def _check(args: argparse.Namespace) -> int:
         llm=llm,
         import_name=args.import_name,
         github_token=os.environ.get("GITHUB_TOKEN"),
+        language=args.language,
     )
     print(render([report], args.language))
     if args.fail_on_breaking and verdict(report) == Verdict.BREAKING:
@@ -121,6 +122,7 @@ def run_action(
         llm = llm_factory(api_key, env.get("INPUT_LLM_MODEL") or DEFAULT_MODEL) if api_key else None
         import_names = parse_import_names(env.get("INPUT_IMPORT_NAMES", ""))
         root = Path(env.get("GITHUB_WORKSPACE") or ".")
+        language = normalize_language(env.get("INPUT_LANGUAGE"))
         reports = [
             checker(
                 update,
@@ -128,11 +130,11 @@ def run_action(
                 llm=llm,
                 import_name=import_names.get(normalize_name(update.name)),
                 github_token=token,
+                language=language,
                 **({} if signature_checker is None else {"signature_checker": signature_checker}),
             )
             for update in updates
         ]
-        language = normalize_language(env.get("INPUT_LANGUAGE"))
         github.upsert_comment(number, render(reports, language))
         failing = env.get("INPUT_FAIL_ON_BREAKING", "").lower() == "true"
         return 2 if failing and overall_verdict(reports) == Verdict.BREAKING else 0

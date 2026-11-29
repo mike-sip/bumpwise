@@ -22,6 +22,7 @@ _SEPARATOR = " " * 8
 
 
 _MAX_FIELD_CHARS = 500
+_MAX_EXPLANATION_CHARS = 300
 _ISSUE_REF_RE = re.compile(r"#(?=\d)")
 
 
@@ -112,11 +113,16 @@ def _render_package(out: _Lines, report: PackageReport, lang: str) -> None:
     if report.behavior:
         out.add(f"**{t(lang, 'beh_heading', n=len(report.behavior))}**")
         for item in report.behavior:
-            out.add_finding(
+            line = (
                 f"- {_clean(item.location.path)}:{item.location.line} — {_code(item.symbol)}"
                 f" : {t(lang, 'beh_quote', sentence=_clean(item.source_sentence))}"
                 f" (changelog v{_clean(item.version)})"
             )
+            explanation = _clean(item.explanation, limit=_MAX_EXPLANATION_CHARS)
+            if explanation:
+                # AI-written advice: untrusted like the changelog, so cleaned and capped.
+                line += f"\n  - 💡 {explanation}"
+            out.add_finding(line)
         out.add("")
 
     if report.behavior_status is BehaviorStatus.ANALYZED:

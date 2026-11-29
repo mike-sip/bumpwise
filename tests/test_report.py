@@ -141,3 +141,21 @@ def test_comment_never_exceeds_github_limit_with_many_packages():
         assert len(body) <= MAX_COMMENT_CHARS
         assert body.startswith(MARKER) and body.rstrip().endswith("</sub>")
     assert "comment shortened" in render(reports)
+
+
+def test_ai_explanation_is_shown_under_the_finding():
+    report = _full_report()
+    report.behavior[0] = BehaviorFinding(
+        "Config.orm_mode", "renamed", "renamed to from_attributes", "2.0", Location("app/models.py", 58),
+        "Rename orm_mode to from_attributes in your Config. See [here](https://x.example) @bob",
+    )
+    lines = render([report]).splitlines()
+    i = next(n for n, line in enumerate(lines) if "`Config.orm_mode`" in line)
+    assert lines[i + 1].startswith("  - 💡 Rename orm_mode to from_attributes in your Config.")
+    assert "[here](" not in lines[i + 1] and "@bob" not in lines[i + 1]
+
+
+def test_empty_explanation_adds_no_line():
+    lines = render([_full_report()]).splitlines()
+    i = next(n for n, line in enumerate(lines) if "`Config.orm_mode`" in line)
+    assert "💡" not in lines[i + 1]

@@ -296,3 +296,18 @@ def test_sentence_must_name_the_symbol_as_a_whole_word(symbol, sentence, ok):
 
 def test_symbol_with_call_arguments_still_matches():
     assert symbol_matches("`BaseModel.parse_obj(data)`", "pydantic.BaseModel.parse_obj", "pydantic")
+
+
+def test_judge_explains_in_the_comment_language():
+    def run(language):
+        llm = FakeLLM(
+            [
+                ChangeList(changes=[RENAMED]),
+                JudgementList(items=[LocationJudgement(index=0, relevant=True, explanation="x")]),
+            ]
+        )
+        analyze_behavior(LOG, IDX, "pydantic", llm, language=language)
+        return llm.calls[1]["system"]
+
+    assert "in English" in run("en")
+    assert "in French" in run("fr")

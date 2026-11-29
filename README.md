@@ -14,12 +14,13 @@ Signature changes that affect your code (1)
 
 Behavior changes to check (1)
 - app/models.py:10 — `Field` : “raise `TypeError` in `Field` and `PrivateAttr`” (changelog v2.0a4)
+  - 💡 You call `Field` with `regex`, removed in v2: use `pattern` instead.
 
 Nothing else in the changelog concerns the symbols you use.
 <sub>Static analysis + AI; does not replace your tests.</sub>
 ```
 
-Only signature changes found by static analysis ([willitbreak](https://pypi.org/project/willitbreak/)) can produce a "breaking" verdict. The AI part only flags points "to check", and each one quotes the exact changelog sentence it comes from.
+Only signature changes found by static analysis ([willitbreak](https://pypi.org/project/willitbreak/)) can produce a "breaking" verdict. The AI part only flags points "to check": each one quotes the exact changelog sentence it comes from, followed by a short AI-written hint (💡) on what to check in your code.
 
 The comment can also be written in French (`language: fr`).
 

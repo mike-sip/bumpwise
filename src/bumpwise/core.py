@@ -9,6 +9,7 @@ import httpx
 
 from bumpwise.behavior import analyze_behavior
 from bumpwise.changelog import ChangelogError, fetch_changelog
+from bumpwise.i18n import DEFAULT_LANGUAGE
 from bumpwise.llm import LLM, LLMError
 from bumpwise.models import BehaviorStatus, PackageReport, PackageUpdate, Reason
 from bumpwise.signatures import SignatureError, check_signatures
@@ -57,6 +58,7 @@ def _analyze_behavior(
     llm: LLM | None,
     http: httpx.Client | None,
     github_token: str | None,
+    language: str,
 ) -> None:
     if llm is None:
         report.behavior_status = BehaviorStatus.NO_KEY
@@ -68,7 +70,7 @@ def _analyze_behavior(
         changelog = fetch_changelog(
             update.name, update.old, update.new, http=client, github_token=github_token
         )
-        report.behavior = analyze_behavior(changelog, index, import_name, llm)
+        report.behavior = analyze_behavior(changelog, index, import_name, llm, language=language)
         report.behavior_status = BehaviorStatus.ANALYZED
     except ChangelogError as e:
         report.behavior_status = BehaviorStatus.NOT_ANALYZED
@@ -93,6 +95,7 @@ def run_check(
     http: httpx.Client | None = None,
     github_token: str | None = None,
     signature_checker: Callable | None = None,
+    language: str = DEFAULT_LANGUAGE,
 ) -> PackageReport:
     """Analyze one update. Never raises for an analysis error."""
     import_name = import_name or default_import_name(update.name)
@@ -107,5 +110,5 @@ def run_check(
 
     report = PackageReport(update)
     _analyze_signatures(report, root, import_name, signature_checker)
-    _analyze_behavior(report, index, import_name, llm, http, github_token)
+    _analyze_behavior(report, index, import_name, llm, http, github_token, language)
     return report

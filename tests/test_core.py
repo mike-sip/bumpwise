@@ -126,7 +126,7 @@ def test_llm_error_marks_not_analyzed(project, monkeypatch):
 def test_successful_behavior_analysis(project, monkeypatch):
     seen = {}
 
-    def fake_analyze(changelog, index, import_name, llm):
+    def fake_analyze(changelog, index, import_name, llm, **kw):
         seen.update(changelog=changelog, import_name=import_name, llm=llm, usages=index.usages)
         return []
 
@@ -255,3 +255,16 @@ def test_files_skipped_by_willitbreak_make_the_verdict_check(project):
     r = run_check(UPDATE, project, llm=None, signature_checker=checker)
     assert r.signature_error == Reason("skipped_files", "a.py")
     assert verdict(r) == Verdict.CHECK
+
+
+def test_language_is_passed_to_the_behavior_analysis(project, monkeypatch):
+    seen = {}
+
+    def fake_analyze(changelog, index, import_name, llm, *, language="en"):
+        seen["language"] = language
+        return []
+
+    monkeypatch.setattr(core, "fetch_changelog", lambda *a, **k: CHANGELOG)
+    monkeypatch.setattr(core, "analyze_behavior", fake_analyze)
+    run_check(UPDATE, project, llm=FakeLLM([]), signature_checker=empty_outcome_checker, language="fr")
+    assert seen["language"] == "fr"

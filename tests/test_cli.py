@@ -335,3 +335,27 @@ def test_action_language_input(tmp_path, monkeypatch):
         env = env_for(tmp_path, INPUT_LANGUAGE=language)
         assert run_action(env, github=FakeGitHub(), checker=lambda u, root, **kw: breaking_report(u)) == 0
         assert expected in posts[-1]
+
+
+def test_language_reaches_the_analysis(tmp_path, monkeypatch):
+    seen = []
+
+    def fake_check(update, root, **kw):
+        seen.append(kw.get("language"))
+        return breaking_report(update)
+
+    monkeypatch.setattr(cli, "run_check", fake_check)
+    main([*ARGS, str(tmp_path), "--language", "fr"])
+
+    class FakeGitHub:
+        def pr_files(self, number):
+            return ["requirements.txt"]
+
+        def file_at(self, path, ref):
+            return "pydantic==1.10.13\n" if ref == "BASE" else "pydantic==2.5.0\n"
+
+        def upsert_comment(self, number, body):
+            pass
+
+    run_action(env_for(tmp_path, INPUT_LANGUAGE="fr"), github=FakeGitHub(), checker=fake_check)
+    assert seen == ["fr", "fr"]
