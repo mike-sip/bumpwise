@@ -271,3 +271,43 @@ def test_prefilter_keeps_verbatim_check_on_the_full_changelog():
     )
     got = analyze_behavior(LOG, IDX, "pydantic", llm)
     assert [(f.symbol, f.version) for f in got] == [("Config.orm_mode", "2.0")]
+
+
+def test_verbatim_tolerates_straight_versus_curly_quotes():
+    log = "- `Model.dict()` don’t include “extra” fields anymore"
+    assert source_is_verbatim("Model.dict() don't include \"extra\" fields anymore", log)
+
+
+@pytest.mark.parametrize(
+    "symbol,sentence,ok",
+    [
+        ("Field.min", "`Field.minimum` removed", False),  # prefix of another name: no tie
+        ("Field.min", "`Field.min` removed", True),
+        ("Config.orm_mode", "`orm_mode` renamed to `from_attributes`", True),
+        ("parse_obj(data)", "`parse_obj` is deprecated", True),
+    ],
+)
+def test_sentence_must_name_the_symbol_as_a_whole_word(symbol, sentence, ok):
+    from bumpwise.behavior import _sentence_mentions_symbol
+
+    item = ChangeItem(symbol=symbol, nature="removed", source_sentence=sentence, version="2.0")
+    assert _sentence_mentions_symbol(item) is ok
+
+
+def test_symbol_with_call_arguments_still_matches():
+    assert symbol_matches("`BaseModel.parse_obj(data)`", "pydantic.BaseModel.parse_obj", "pydantic")
+
+
+def test_judge_explains_in_the_comment_language():
+    def run(language):
+        llm = FakeLLM(
+            [
+                ChangeList(changes=[RENAMED]),
+                JudgementList(items=[LocationJudgement(index=0, relevant=True, explanation="x")]),
+            ]
+        )
+        analyze_behavior(LOG, IDX, "pydantic", llm, language=language)
+        return llm.calls[1]["system"]
+
+    assert "in English" in run("en")
+    assert "in French" in run("fr")

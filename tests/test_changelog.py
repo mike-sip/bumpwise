@@ -349,3 +349,23 @@ def test_sdist_failure_does_not_hide_github_releases():
     with make_client(handler) as http:
         result = fetch_changelog("pydantic", "1.0", "2.0", http=http)
     assert [(s.version, s.text) for s in result.sections] == [("2.0", "final")]
+
+
+def test_merge_keeps_an_entry_written_by_both_sources_once():
+    from bumpwise.changelog import _merge
+
+    release = (
+        "* Expose `regex_engine` flag by @utkini in https://github.com/pydantic/pydantic/pull/7768\n"
+        "* Only in the release notes"
+    )
+    history = (
+        "* Expose `regex_engine` flag by @utkini in [#7768](https://github.com/pydantic/pydantic/pull/7768)\n"
+        "* Rename orm_mode to from_attributes"
+    )
+    merged = _merge([
+        ([ChangelogSection("2.5.0", release)], "gh"),
+        ([ChangelogSection("2.5.0", history)], "sdist"),
+    ])
+    text = merged.sections[0].text
+    assert text.count("regex_engine") == 1
+    assert "Only in the release notes" in text and "Rename orm_mode to from_attributes" in text

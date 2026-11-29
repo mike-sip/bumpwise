@@ -263,8 +263,30 @@ def _decode(data: bytes) -> str:
     return data.decode("utf-8", errors="replace")
 
 
+_ENTRY_TAIL_RE = re.compile(r"\s+(?:by\s+@|in\s+\[?#?\d|\(\[?#\d|\(https?://).*$", re.IGNORECASE)
+_MIN_ENTRY_KEY_CHARS = 15
+
+
+def _entry_key(line: str) -> str:
+    """The same changelog entry written by two sources, ignoring bullets, author and link."""
+    text = line.strip().lstrip("-*+ ").replace("`", "")
+    text = _ENTRY_TAIL_RE.sub("", text)
+    return " ".join(text.split()).casefold()
+
+
+def _drop_known_entries(text: str, known: list[str]) -> str:
+    keys = {
+        k for t in known for line in t.splitlines() if len(k := _entry_key(line)) >= _MIN_ENTRY_KEY_CHARS
+    }
+    kept = [line for line in text.splitlines() if _entry_key(line) not in keys]
+    return "\n".join(kept).strip()
+
+
 def _merge(parts: list[tuple[list[ChangelogSection], str]]) -> Changelog:
-    """Merge sections of several sources by version; distinct texts are concatenated."""
+    """Merge sections of several sources by version; distinct texts are concatenated.
+
+    Entries present in both sources (often formatted differently) are kept once.
+    """
     texts: dict[Version, list[str]] = {}
     labels: dict[Version, str] = {}
     for sections, _ in parts:
@@ -275,7 +297,9 @@ def _merge(parts: list[tuple[list[ChangelogSection], str]]) -> Changelog:
             norm = " ".join(section.text.split())
             if not any(norm in " ".join(t.split()) for t in known):
                 known[:] = [t for t in known if " ".join(t.split()) not in norm]
-                known.append(section.text)
+                rest = _drop_known_entries(section.text, known) if known else section.text
+                if rest:
+                    known.append(rest)
     merged = [
         ChangelogSection(labels[v], "\n\n".join(t for t in texts[v] if t))
         for v in sorted(texts, reverse=True)

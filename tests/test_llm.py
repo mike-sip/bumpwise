@@ -77,3 +77,8 @@ def test_fake_llm_replays_in_order_and_records_calls():
     assert fake.parse(system="s3", user="u3", schema=Out) == Out(ok=False)
     assert [c["user"] for c in fake.calls] == ["u1", "u2", "u3"]
     assert fake.calls[0] == {"system": "s1", "user": "u1", "schema": Out}
+
+
+def test_malformed_json_becomes_llm_error():
+    with pytest.raises(LLMError):
+        AnthropicLLM("k", client=StubClient(exc=ValueError("Expecting value"))).parse(system="s", user="u", schema=Out)

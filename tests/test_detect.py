@@ -124,3 +124,23 @@ def test_downgrade_is_not_an_update():
         )
     ]
     assert detect_updates(changes) == [PackageUpdate("requests", "2.31.0", "2.32.3")]
+
+
+def test_lockfile_in_diff_wins_even_when_its_entry_did_not_change():
+    changes = [
+        FileChange("pyproject.toml", '[project]\ndependencies=["pydantic>=1.10"]', '[project]\ndependencies=["pydantic>=2.0"]'),
+        FileChange("uv.lock", '[[package]]\nname="pydantic"\nversion="2.5.0"\n[[package]]\nname="x"\nversion="1"\n',
+                   '[[package]]\nname="pydantic"\nversion="2.5.0"\n[[package]]\nname="x"\nversion="2"\n'),
+    ]
+    # Only the manifest bound moved; the locked pydantic version is unchanged: no pydantic update.
+    assert detect_updates(changes) == [PackageUpdate("x", "1", "2")]
+
+
+def test_lock_with_several_versions_of_a_package_uses_the_highest():
+    lock = '[[package]]\nname="numpy"\nversion="1.26.4"\n[[package]]\nname="numpy"\nversion="1.24.4"\n'
+    assert parse_versions("uv.lock", lock) == {"numpy": "1.26.4"}
+
+
+def test_poetry_alternative_constraints():
+    text = '[tool.poetry.dependencies]\nhttpx = "^0.25||^0.26"\n'
+    assert parse_versions("pyproject.toml", text) == {"httpx": "0.25"}

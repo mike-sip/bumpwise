@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import re
 import tokenize
 from collections.abc import Iterator
 from dataclasses import dataclass, field
@@ -147,6 +148,21 @@ class _Visitor(ast.NodeVisitor):
             return ".".join([self.aliases[node.id], *reversed(parts)])
         return None
 
+    def bind_imports(self, tree: ast.AST) -> None:
+        """Bind every alias first, so a use above its import (in a function) still resolves."""
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                self.visit_Import(node)
+            elif (
+                isinstance(node, ast.ImportFrom)
+                and node.level == 0
+                and node.module
+                and _is_target(node.module, self.import_name)
+            ):
+                for alias in node.names:
+                    if alias.name != "*":
+                        self.aliases[alias.asname or alias.name] = f"{node.module}.{alias.name}"
+
     def visit_Import(self, node: ast.Import) -> None:
         for alias in node.names:
             if not _is_target(alias.name, self.import_name):
@@ -162,6 +178,8 @@ class _Visitor(ast.NodeVisitor):
             return
         for alias in node.names:
             if alias.name == "*":
+                # Names are unknown, but the package is used: never report it "not imported".
+                self._add(node.module, node.lineno)
                 continue
             qualname = f"{node.module}.{alias.name}"
             self.aliases[alias.asname or alias.name] = qualname
@@ -180,6 +198,8 @@ class _Visitor(ast.NodeVisitor):
 
     def visit_ClassDef(self, node: ast.ClassDef) -> None:
         for base in node.bases:
+            if isinstance(base, ast.Subscript):  # class M(BaseModel[int])
+                base = base.value
             qualname = self._resolve(base)
             if qualname is not None:
                 self._record_class_body(node, qualname)
@@ -205,7 +225,10 @@ def index_usages(root: Path, import_name: str) -> UsageIndex:
         except (SyntaxError, UnicodeDecodeError, ValueError, OSError, RecursionError):
             index.unparsed.append(rel)
             continue
-        visitor = _Visitor(import_name, rel, text.splitlines())
+        # Split like the tokenizer does: str.splitlines() also breaks on \f, \v, \x1c...
+        # which would shift snippets away from ast line numbers.
+        visitor = _Visitor(import_name, rel, re.split(r"\r\n|\r|\n", text))
+        visitor.bind_imports(tree)
         visitor.visit(tree)
         index.usages.extend(visitor.usages)
     return index
