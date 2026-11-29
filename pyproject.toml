@@ -1,6 +1,6 @@
 [project]
 name = "bumpwise"
-version = "0.1.0"
+version = "1.0.0"
 description = "Comments on dependency update PRs with signature and behavior changes touching your code."
 readme = "README.md"
 requires-python = ">=3.12"
