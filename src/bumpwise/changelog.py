@@ -18,11 +18,17 @@ MAX_RELEASE_PAGES = 3
 
 _VERSION_TOKEN = r"\d+(?:\.\d+)+(?:(?:a|b|rc)\d+)?"
 _TAG_VERSION_RE = re.compile(_VERSION_TOKEN)
-_HEADING_TOKEN_RE = re.compile(rf"v?({_VERSION_TOKEN})")
+_HEADING_RE = re.compile(
+    rf"^[#\s\[]*(?P<word>[A-Za-z][\w.-]*\s+)?v?(?P<token>{_VERSION_TOKEN})"
+)
 _UNDERLINE_RE = re.compile(r"^[=\-~^*]{2,}\s*$")
 _GITHUB_RE = re.compile(r"github\.com/([^/\s#?]+)/([^/\s#?]+)")
 _CHANGELOG_NAME_RE = re.compile(r"^(CHANGELOG|CHANGES|HISTORY|NEWS)(\.\w+)?$", re.IGNORECASE)
 _MAX_MEMBER_DEPTH = 3
+MAX_MEMBER_BYTES = 5 * 1024 * 1024
+MAX_TOTAL_BYTES = 10 * 1024 * 1024
+MAX_MEMBERS = 10_000
+MAX_SCAN_BYTES = 256 * 1024 * 1024
 
 
 @dataclass(frozen=True)
@@ -96,12 +102,13 @@ def split_sections(text: str) -> list[ChangelogSection]:
 
 def _heading_version(line: str, next_line: str | None) -> tuple[str | None, int]:
     """Return (version, number of extra lines to skip) if `line` is a version heading."""
-    match = _HEADING_TOKEN_RE.search(line[:40])
-    if not match:
+    match = _HEADING_RE.match(line)
+    if not match or match.start("token") >= 40:
         return None, 0
     underlined = next_line is not None and bool(_UNDERLINE_RE.match(next_line))
-    if line.lstrip().startswith("#") or underlined or match.start() == 0:
-        return match.group(1), 1 if underlined else 0
+    is_markdown = line.lstrip().startswith("#")
+    if is_markdown or underlined or match.group("word") is None:
+        return match.group("token"), 1 if underlined else 0
     return None, 0
 
 
@@ -124,6 +131,7 @@ def select_sections(
 
 
 def _get(http: httpx.Client, url: str, **kwargs) -> httpx.Response:
+    kwargs.setdefault("follow_redirects", True)
     try:
         response = http.get(url, **kwargs)
     except httpx.HTTPError as exc:
@@ -190,23 +198,40 @@ def _download_limited(http: httpx.Client, url: str) -> bytes:
 
 
 def _changelog_texts(blob: bytes, url: str) -> list[str]:
-    """Texts of candidate changelog members, shallowest first, read in memory only."""
+    """Texts of candidate changelog members, shallowest first, read in memory only.
+
+    Bounded: members inspected, bytes per member, total bytes and decompressed scan position.
+    """
     texts: list[tuple[int, str]] = []
+    total = 0
+
+    def keep(depth: int, stream) -> bool:
+        nonlocal total
+        data = stream.read(MAX_MEMBER_BYTES + 1)
+        if len(data) > MAX_MEMBER_BYTES:
+            return True  # oversized member: skipped
+        total += len(data)
+        texts.append((depth, _decode(data)))
+        return total < MAX_TOTAL_BYTES
+
     try:
         if zipfile.is_zipfile(io.BytesIO(blob)):
             with zipfile.ZipFile(io.BytesIO(blob)) as archive:
-                for info in archive.infolist():
+                for info in archive.infolist()[:MAX_MEMBERS]:
                     depth = _member_depth(info.filename, info.is_dir())
-                    if depth and info.file_size <= MAX_SDIST_BYTES:
-                        texts.append((depth, _decode(archive.read(info))))
+                    if depth:
+                        with archive.open(info) as stream:
+                            if not keep(depth, stream):
+                                break
         else:
-            with tarfile.open(fileobj=io.BytesIO(blob), mode="r:*") as tar:
-                for member in tar.getmembers():
+            with tarfile.open(fileobj=io.BytesIO(blob), mode="r|*") as tar:
+                for count, member in enumerate(tar):
+                    if count >= MAX_MEMBERS or tar.offset > MAX_SCAN_BYTES:
+                        break
                     depth = _member_depth(member.name, not member.isfile())
-                    if depth and member.size <= MAX_SDIST_BYTES:
-                        extracted = tar.extractfile(member)
-                        if extracted is not None:
-                            texts.append((depth, _decode(extracted.read())))
+                    stream = tar.extractfile(member) if depth else None
+                    if stream is not None and not keep(depth, stream):
+                        break
     except (tarfile.TarError, zipfile.BadZipFile, OSError, EOFError) as exc:
         raise ChangelogError(f"archive sdist illisible : {url} ({exc})") from exc
     texts.sort(key=lambda pair: pair[0])

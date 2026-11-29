@@ -213,3 +213,47 @@ def test_sdist_over_size_limit_is_refused(monkeypatch):
 
     with make_client(handler) as http, pytest.raises(ChangelogError):
         fetch_changelog("pkg", "1.4.50", "2.0.0", http=http)
+
+
+def test_non_version_subheading_stays_in_section():
+    text = "## 2.0.0\n### Drops Python 3.8\n- x\n## 1.0\n"
+    sections = select_sections(split_sections(text), "1.0", "2.0.0")
+    assert [s.version for s in sections] == ["2.0.0"]
+    assert "Drops Python 3.8" in sections[0].text and "- x" in sections[0].text
+
+
+def test_heading_allows_one_leading_word_and_brackets():
+    text = "# Version 2.0.0\n- a\n## [1.5.0] - 2020\n- b\n## pydantic v1.0\n- c\n"
+    assert [s.version for s in split_sections(text)] == ["2.0.0", "1.5.0", "1.0"]
+
+
+def test_get_follows_redirects():
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/pypi/Pydantic/json":
+            return httpx.Response(301, headers={"Location": "https://pypi.org/pypi/pydantic/json"})
+        if request.url.path == "/pypi/pydantic/json":
+            return httpx.Response(200, json=PYPI_JSON)
+        if request.url.path == "/repos/pydantic/pydantic/releases":
+            return httpx.Response(200, json=[{"tag_name": "v2.0.0", "body": "ok"}])
+        return httpx.Response(404)
+
+    with make_client(handler) as http:
+        result = fetch_changelog("Pydantic", "1.0", "2.0.0", http=http)
+    assert [s.text for s in result.sections] == ["ok"]
+
+
+def test_oversized_member_is_skipped(monkeypatch):
+    monkeypatch.setattr(changelog_module, "MAX_MEMBER_BYTES", 20)
+    sdist = make_sdist({"pkg-2.0.0/CHANGES": RST})
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/pypi/pkg/json":
+            return httpx.Response(200, json={"info": {}, "urls": []})
+        if request.url.path == "/pypi/pkg/2.0.0/json":
+            return httpx.Response(
+                200, json={"urls": [{"packagetype": "sdist", "url": "https://x/pkg.tar.gz"}]}
+            )
+        return httpx.Response(200, content=sdist)
+
+    with make_client(handler) as http, pytest.raises(ChangelogError):
+        fetch_changelog("pkg", "1.4.50", "2.0.0", http=http)
