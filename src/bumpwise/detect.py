@@ -16,7 +16,8 @@ from bumpwise.models import PackageUpdate, normalize_name
 _REQUIREMENTS_RE = re.compile(r"^requirements.*\.txt$")
 _EXACT_NAMES = {"pyproject.toml", "poetry.lock", "uv.lock", "Pipfile.lock"}
 _LOCK_NAMES = {"poetry.lock", "uv.lock", "Pipfile.lock"}
-_POETRY_VERSION_RE = re.compile(r"\d+(\.\d+)*\S*")
+_COMMENT_RE = re.compile(r"(^|\s)#.*$")
+_POETRY_VERSION_RE = re.compile(r"\d+(?:\.\d+)*[^,\s]*")
 
 
 @dataclass(frozen=True)
@@ -75,6 +76,7 @@ def _parse_requirements_txt(text: str) -> dict[str, str]:
     for raw in joined.splitlines():
         if raw.lstrip().startswith("-"):
             continue
+        raw = _COMMENT_RE.sub("", raw)
         tokens = [t for t in raw.split() if not t.startswith("--")]
         lines.append(" ".join(tokens))
     return _parse_requirement_lines(lines)

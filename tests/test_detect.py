@@ -104,3 +104,12 @@ def test_non_dependency_and_new_files_ignored():
         detect_updates([FileChange("app.py", "a", "b"), FileChange("requirements.txt", None, "x==1\n")])
         == []
     )
+
+
+def test_inline_comments_stripped():
+    assert parse_versions("requirements.txt", "x==1.0  # via y\n# only\n") == {"x": "1.0"}
+
+
+def test_poetry_range_constraint():
+    text = '[tool.poetry.dependencies]\nx = ">=1.0,<2.0"\n'
+    assert parse_versions("pyproject.toml", text) == {"x": "1.0"}
