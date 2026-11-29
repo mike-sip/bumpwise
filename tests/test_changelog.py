@@ -274,3 +274,29 @@ def test_scan_stops_before_advancing_past_cap(monkeypatch):
 
     with make_client(handler) as http, pytest.raises(ChangelogError):
         fetch_changelog("pkg", "1.4.50", "2.0.0", http=http)
+
+
+def test_prereleases_between_old_and_new_are_kept():
+    # Breaking changes of a major release are often only described in its alpha/beta notes.
+    sections = [
+        ChangelogSection("2.6.0b1", "future beta"),
+        ChangelogSection("2.0", "final"),
+        ChangelogSection("2.0b2", "orm_mode renamed to from_attributes"),
+        ChangelogSection("2.0a1", "first alpha"),
+        ChangelogSection("1.10.13", "old"),
+        ChangelogSection("1.10.13rc1", "old rc"),
+    ]
+    assert [s.version for s in select_sections(sections, "1.10.13", "2.5.0")] == ["2.0", "2.0b2", "2.0a1"]
+
+
+def test_github_repo_ignores_sponsors_and_prefers_source_keys():
+    urls = {
+        "Funding": "https://github.com/sponsors/samuelcolvin",
+        "Documentation": "https://docs.pydantic.dev",
+        "Source": "https://github.com/pydantic/pydantic",
+    }
+    assert github_repo_from_urls(urls, None) == ("pydantic", "pydantic")
+    assert github_repo_from_urls({"Funding": "https://github.com/sponsors/x"}, None) is None
+    assert github_repo_from_urls(
+        {"Homepage": "https://github.com/a/b", "Repository": "https://github.com/c/d"}, None
+    ) == ("c", "d")

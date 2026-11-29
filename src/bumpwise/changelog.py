@@ -23,6 +23,9 @@ _HEADING_RE = re.compile(
 )
 _UNDERLINE_RE = re.compile(r"^[=\-~^*]{2,}\s*$")
 _GITHUB_RE = re.compile(r"github\.com/([^/\s#?]+)/([^/\s#?]+)")
+# github.com/<owner>/... paths that are not repositories (e.g. a "Funding" link).
+_GITHUB_NON_REPO_OWNERS = frozenset({"sponsors", "orgs", "marketplace", "apps", "features", "topics"})
+_SOURCE_KEY_RE = re.compile(r"source|repo|code|github", re.IGNORECASE)
 _CHANGELOG_NAME_RE = re.compile(r"^(CHANGELOG|CHANGES|HISTORY|NEWS)(\.\w+)?$", re.IGNORECASE)
 _MAX_MEMBER_DEPTH = 3
 MAX_MEMBER_BYTES = 5 * 1024 * 1024
@@ -54,12 +57,14 @@ class ChangelogError(Exception):
 def github_repo_from_urls(
     project_urls: dict[str, str] | None, home_page: str | None
 ) -> tuple[str, str] | None:
-    candidates = list((project_urls or {}).values())
+    urls = project_urls or {}
+    preferred = [u for k, u in urls.items() if _SOURCE_KEY_RE.search(str(k))]
+    candidates = preferred + [u for u in urls.values() if u not in preferred]
     if home_page:
         candidates.append(home_page)
     for url in candidates:
-        match = _GITHUB_RE.search(url or "")
-        if match:
+        match = _GITHUB_RE.search(url if isinstance(url, str) else "")
+        if match and match.group(1).lower() not in _GITHUB_NON_REPO_OWNERS:
             owner, repo = match.groups()
             return owner, repo.removesuffix(".git")
     return None
@@ -122,8 +127,8 @@ def select_sections(
             v = Version(section.version)
         except InvalidVersion:
             continue
-        if v.is_prerelease and not new_v.is_prerelease:
-            continue
+        # Pre-releases strictly between old and new are kept: a major release often
+        # describes its breaking changes only in its alpha/beta notes.
         if old_v < v <= new_v:
             picked.append((v, section))
     picked.sort(key=lambda pair: pair[0], reverse=True)
