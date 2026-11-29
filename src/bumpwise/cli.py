@@ -44,7 +44,19 @@ def _check(args: argparse.Namespace) -> int:
     return 0
 
 
+def _force_utf8_stdout() -> None:
+    """The comment contains emoji; never fail on a legacy console encoding."""
+    reconfigure = getattr(sys.stdout, "reconfigure", None)
+    if reconfigure is None:
+        return
+    try:
+        reconfigure(encoding="utf-8")
+    except (OSError, ValueError):
+        pass
+
+
 def main(argv: list[str] | None = None) -> int:
+    _force_utf8_stdout()
     args = _build_parser().parse_args(argv)
     if args.command == "check":
         return _check(args)

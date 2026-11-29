@@ -58,3 +58,15 @@ def test_cli_path_defaults_to_cwd(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     assert main(ARGS) == 0
     assert got["root"].resolve() == tmp_path.resolve()
+
+
+def test_cli_output_is_utf8_on_legacy_stdout(tmp_path, monkeypatch):
+    import io
+
+    buf = io.BytesIO()
+    stream = io.TextIOWrapper(buf, encoding="cp1252")
+    monkeypatch.setattr("sys.stdout", stream)
+    monkeypatch.setattr(cli, "run_check", lambda update, root, **kw: breaking_report(update))
+    assert main([*ARGS, str(tmp_path)]) == 0
+    stream.flush()
+    assert "Verdict" in buf.getvalue().decode("utf-8")
