@@ -109,6 +109,7 @@ def test_fetch_prefers_github_releases():
     assert [r.url.path for r in seen] == [
         "/pypi/pydantic/json",
         "/repos/pydantic/pydantic/releases",
+        "/pypi/pydantic/2.5.0/json",  # sdist changelog is also looked up, then merged
     ]
 
 
@@ -300,3 +301,51 @@ def test_github_repo_ignores_sponsors_and_prefers_source_keys():
     assert github_repo_from_urls(
         {"Homepage": "https://github.com/a/b", "Repository": "https://github.com/c/d"}, None
     ) == ("c", "d")
+
+
+def test_fetch_merges_github_releases_and_sdist_changelog():
+    # pydantic's GitHub release notes never mention orm_mode; its HISTORY file does.
+    history = "## 2.0b2\n- Rename orm_mode to from_attributes\n\n## 2.0\n- final\n\n## 1.10.13\n- old\n"
+    sdist = make_sdist({"pydantic-2.5.0/HISTORY.md": history})
+    sdist_url = "https://files.pythonhosted.org/packages/pydantic-2.5.0.tar.gz"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path == "/pypi/pydantic/json":
+            return httpx.Response(200, json=PYPI_JSON)
+        if path == "/repos/pydantic/pydantic/releases":
+            return httpx.Response(
+                200,
+                json=[
+                    {"tag_name": "v2.5.0", "body": "five"},
+                    {"tag_name": "v2.0", "body": "final"},
+                    {"tag_name": "v2.0b2", "body": "Many PRs merged"},
+                ],
+            )
+        if path == "/pypi/pydantic/2.5.0/json":
+            return httpx.Response(200, json={"urls": [{"packagetype": "sdist", "url": sdist_url}]})
+        if str(request.url) == sdist_url:
+            return httpx.Response(200, content=sdist)
+        return httpx.Response(404)
+
+    with make_client(handler) as http:
+        result = fetch_changelog("pydantic", "1.10.13", "2.5.0", http=http)
+    assert [s.version for s in result.sections] == ["2.5.0", "2.0", "2.0b2"]
+    by_version = {s.version: s.text for s in result.sections}
+    assert by_version["2.0"] == "- final"  # a text contained in the other is not duplicated
+    assert "Many PRs merged" in by_version["2.0b2"]
+    assert "Rename orm_mode to from_attributes" in by_version["2.0b2"]
+    assert "api.github.com" in result.source_url and sdist_url in result.source_url
+
+
+def test_sdist_failure_does_not_hide_github_releases():
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/pypi/pydantic/json":
+            return httpx.Response(200, json=PYPI_JSON)
+        if request.url.path == "/repos/pydantic/pydantic/releases":
+            return httpx.Response(200, json=[{"tag_name": "v2.0", "body": "final"}])
+        return httpx.Response(500)
+
+    with make_client(handler) as http:
+        result = fetch_changelog("pydantic", "1.0", "2.0", http=http)
+    assert [(s.version, s.text) for s in result.sections] == [("2.0", "final")]

@@ -258,6 +258,26 @@ def _decode(data: bytes) -> str:
     return data.decode("utf-8", errors="replace")
 
 
+def _merge(parts: list[tuple[list[ChangelogSection], str]]) -> Changelog:
+    """Merge sections of several sources by version; distinct texts are concatenated."""
+    texts: dict[Version, list[str]] = {}
+    labels: dict[Version, str] = {}
+    for sections, _ in parts:
+        for section in sections:
+            v = Version(section.version)
+            labels.setdefault(v, section.version)
+            known = texts.setdefault(v, [])
+            norm = " ".join(section.text.split())
+            if not any(norm in " ".join(t.split()) for t in known):
+                known[:] = [t for t in known if " ".join(t.split()) not in norm]
+                known.append(section.text)
+    merged = [
+        ChangelogSection(labels[v], "\n\n".join(t for t in texts[v] if t))
+        for v in sorted(texts, reverse=True)
+    ]
+    return Changelog(merged, " + ".join(source for _, source in parts))
+
+
 def fetch_changelog(
     package: str,
     old: str,
@@ -270,7 +290,10 @@ def fetch_changelog(
     info = meta.get("info", {}) if isinstance(meta, dict) else {}
     repo = github_repo_from_urls(info.get("project_urls"), info.get("home_page"))
 
-    found: Changelog | None = None
+    # Both sources are read and merged: GitHub release notes and the sdist's
+    # changelog file often describe the same version differently (pydantic's
+    # releases never mention orm_mode; its HISTORY file does).
+    parts: list[tuple[list[ChangelogSection], str]] = []
     first_error: ChangelogError | None = None
 
     if repo is not None:
@@ -278,21 +301,21 @@ def fetch_changelog(
             sections, source = _releases_sections(http, *repo, github_token)
             selected = select_sections(sections, old, new)
             if selected:
-                found = Changelog(selected, source)
+                parts.append((selected, source))
         except ChangelogError as exc:
             first_error = exc
 
-    if found is None:
-        try:
-            texts, source = _sdist_sections(http, package, new)
-            for text in texts:
-                selected = select_sections(split_sections(text), old, new)
-                if selected:
-                    found = Changelog(selected, source)
-                    break
-        except ChangelogError as exc:
-            first_error = first_error or exc
+    try:
+        texts, source = _sdist_sections(http, package, new)
+        for text in texts:
+            selected = select_sections(split_sections(text), old, new)
+            if selected:
+                parts.append((selected, source))
+                break
+    except ChangelogError as exc:
+        first_error = first_error or exc
 
+    found = _merge(parts) if parts else None
     if found is None:
         reason = f" ({first_error})" if first_error else ""
         raise ChangelogError(f"aucun changelog trouvé pour {package} {old} → {new}{reason}")
