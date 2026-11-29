@@ -1,6 +1,11 @@
+import json
+
+import httpx
+
 from bumpwise import cli
-from bumpwise.cli import main
+from bumpwise.cli import main, parse_import_names, run_action
 from bumpwise.models import BehaviorStatus, Location, PackageReport, PackageUpdate, SignatureFinding
+from bumpwise.report import MARKER
 
 ARGS = ["check", "pydantic", "--from", "1.10.13", "--to", "2.5.0"]
 
@@ -70,3 +75,167 @@ def test_cli_output_is_utf8_on_legacy_stdout(tmp_path, monkeypatch):
     assert main([*ARGS, str(tmp_path)]) == 0
     stream.flush()
     assert "Verdict" in buf.getvalue().decode("utf-8")
+
+
+# --- bumpwise action ---------------------------------------------------------
+
+
+class FakeGitHub:
+    def __init__(self, files, contents=None, fail=False):
+        self.files = files
+        self.contents = contents or {}
+        self.fail = fail
+        self.calls = []
+        self.upserts = []
+
+    def pr_files(self, number):
+        self.calls.append(("pr_files", number))
+        if self.fail:
+            raise httpx.HTTPError("boom 500")
+        return self.files
+
+    def file_at(self, path, ref):
+        self.calls.append(("file_at", path, ref))
+        return self.contents.get((path, ref))
+
+    def upsert_comment(self, number, body):
+        self.upserts.append((number, body))
+
+
+def env_for(tmp_path, author="dependabot[bot]", **extra):
+    event = tmp_path / "event.json"
+    event.write_text(
+        json.dumps(
+            {
+                "pull_request": {
+                    "number": 7,
+                    "user": {"login": author},
+                    "base": {"sha": "BASE"},
+                    "head": {"sha": "HEAD"},
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    return {
+        "GITHUB_EVENT_PATH": str(event),
+        "GITHUB_REPOSITORY": "o/r",
+        "GITHUB_WORKSPACE": str(tmp_path),
+        "INPUT_GITHUB_TOKEN": "tok",
+        **extra,
+    }
+
+
+def pydantic_gh():
+    return FakeGitHub(
+        ["requirements.txt"],
+        {
+            ("requirements.txt", "BASE"): "pydantic==1.10.13\n",
+            ("requirements.txt", "HEAD"): "pydantic==2.5.0\n",
+        },
+    )
+
+
+def test_parse_import_names():
+    assert parse_import_names("PyYAML=yaml, beautifulsoup4 = bs4, junk") == {
+        "pyyaml": "yaml",
+        "beautifulsoup4": "bs4",
+    }
+
+
+def test_action_silent_for_human_pr(tmp_path):
+    gh = FakeGitHub(["requirements.txt"])
+    assert run_action(env_for(tmp_path, author="alice"), github=gh) == 0
+    assert gh.calls == [] and gh.upserts == []
+
+
+def test_action_silent_without_python_updates(tmp_path):
+    gh = FakeGitHub(["package.json"])
+    assert run_action(env_for(tmp_path), github=gh) == 0
+    assert gh.upserts == []
+
+
+def test_action_posts_one_comment_and_exit_codes(tmp_path):
+    seen = []
+
+    def checker(update, root, **kw):
+        seen.append((update, root, kw))
+        return breaking_report(update)
+
+    gh = pydantic_gh()
+    assert run_action(env_for(tmp_path), github=gh, checker=checker) == 0
+    assert len(gh.upserts) == 1
+    number, body = gh.upserts[0]
+    assert number == 7 and body.startswith(MARKER)
+    update, root, kw = seen[0]
+    assert (update.name, update.old, update.new) == ("pydantic", "1.10.13", "2.5.0")
+    assert root == tmp_path
+    assert kw["llm"] is None and kw["github_token"] == "tok"
+
+    gh = pydantic_gh()
+    env = env_for(tmp_path, INPUT_FAIL_ON_BREAKING="true")
+    assert run_action(env, github=gh, checker=checker) == 2
+    assert len(gh.upserts) == 1
+
+
+def test_action_llm_factory_and_import_names(tmp_path):
+    made, seen = [], []
+
+    def factory(key, model):
+        made.append((key, model))
+        return "LLM"
+
+    def checker(update, root, **kw):
+        seen.append(kw)
+        return PackageReport(update)
+
+    env = env_for(
+        tmp_path,
+        INPUT_LLM_API_KEY="k",
+        INPUT_LLM_MODEL="m1",
+        INPUT_IMPORT_NAMES="Pydantic=pyd",
+    )
+    assert run_action(env, github=pydantic_gh(), llm_factory=factory, checker=checker) == 0
+    assert made == [("k", "m1")]
+    assert seen[0]["llm"] == "LLM" and seen[0]["import_name"] == "pyd"
+
+    made.clear()
+    env = env_for(tmp_path, INPUT_LLM_API_KEY="k", INPUT_LLM_MODEL="")
+    run_action(env, github=pydantic_gh(), llm_factory=factory, checker=checker)
+    assert made == [("k", cli.DEFAULT_MODEL)]
+
+
+def test_action_internal_error_never_fails_ci(tmp_path, capsys):
+    gh = FakeGitHub([], fail=True)
+    env = env_for(tmp_path, INPUT_FAIL_ON_BREAKING="true")
+    assert run_action(env, github=gh) == 0
+    out = capsys.readouterr().out
+    assert "::warning::" in out and "boom 500" in out
+
+
+def test_action_missing_token_warns(tmp_path, capsys):
+    env = env_for(tmp_path)
+    env["INPUT_GITHUB_TOKEN"] = ""
+    assert run_action(env) == 0
+    assert "::warning::bumpwise : jeton GitHub absent" in capsys.readouterr().out
+
+
+def test_action_wired_in_main(monkeypatch):
+    got = []
+    monkeypatch.setattr(cli, "run_action", lambda env: got.append(env) or 0)
+    assert main(["action"]) == 0
+    assert len(got) == 1
+
+
+def test_action_builds_client_with_default_api_url(tmp_path, monkeypatch):
+    made = {}
+
+    def fake_github(token, repo, *, api_url, client):
+        made.update(token=token, repo=repo, api_url=api_url)
+        assert isinstance(client, httpx.Client)
+        return pydantic_gh()
+
+    monkeypatch.setattr(cli, "GitHub", fake_github)
+    env = env_for(tmp_path, GITHUB_API_URL="")
+    assert run_action(env, checker=lambda u, r, **kw: PackageReport(u)) == 0
+    assert made == {"token": "tok", "repo": "o/r", "api_url": "https://api.github.com"}
