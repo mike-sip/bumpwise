@@ -108,20 +108,29 @@ def symbol_matches(symbol: str, qualname: str, import_name: str) -> bool:
     return have[-len(wanted) :] == wanted
 
 
-def _judge(item: ChangeItem, usages: list[Usage], llm: LLM) -> list[tuple[Usage, str]]:
-    snippets = "\n\n".join(
-        f"[{i}] {u.location.path}:{u.location.line}\n{u.snippet}" for i, u in enumerate(usages)
-    )
-    user = (
-        f"Change: {item.symbol} ({item.nature}, version {item.version})\n"
-        f"Changelog sentence: {item.source_sentence}\n\n"
-        f"Code snippets:\n{snippets}"
+_Candidate = tuple[ChangeItem, str, Usage]  # (change, section version, usage)
+
+
+def _judge(candidates: list[_Candidate], llm: LLM) -> list[tuple[_Candidate, str]]:
+    """One LLM call for every (change, usage) candidate of a package; indexes are global."""
+    blocks: list[str] = []
+    last: ChangeItem | None = None
+    for i, (item, version, usage) in enumerate(candidates):
+        if item is not last:
+            blocks.append(
+                f"## Change: {item.symbol} ({item.nature}, version {version})\n"
+                f"Changelog sentence: {item.source_sentence}"
+            )
+            last = item
+        blocks.append(f"[{i}] {usage.location.path}:{usage.location.line}\n{usage.snippet}")
+    user = "Each numbered snippet is judged against the change listed above it.\n\n" + "\n\n".join(
+        blocks
     )
     judged = llm.parse(system=_JUDGE_SYSTEM, user=user, schema=JudgementList)
     return [
-        (usages[j.index], j.explanation)
+        (candidates[j.index], j.explanation)
         for j in judged.items
-        if j.relevant and 0 <= j.index < len(usages)
+        if j.relevant and 0 <= j.index < len(candidates)
     ]
 
 
@@ -135,9 +144,12 @@ def analyze_behavior(
         user=f"Package: {import_name}\n\nChangelog:\n{text}",
         schema=ChangeList,
     )
-    findings: list[BehaviorFinding] = []
-    seen: set[tuple[str, str, int]] = set()
+    candidates: list[_Candidate] = []
+    seen_items: set[tuple[str, str]] = set()
     for item in extracted.changes:
+        item_key = (_clean_symbol(item.symbol), _normalize(item.source_sentence))
+        if item_key in seen_items:
+            continue
         if not source_is_verbatim(item.source_sentence, text):
             continue
         if not _sentence_mentions_symbol(item):
@@ -148,19 +160,26 @@ def analyze_behavior(
         matching = [u for u in index.usages if symbol_matches(item.symbol, u.qualname, import_name)]
         if not matching:
             continue
-        for usage, explanation in _judge(item, matching, llm):
-            key = (item.symbol, usage.location.path, usage.location.line)
-            if key in seen:
-                continue
-            seen.add(key)
-            findings.append(
-                BehaviorFinding(
-                    item.symbol,
-                    item.nature,
-                    item.source_sentence,
-                    version,
-                    usage.location,
-                    explanation,
-                )
+        seen_items.add(item_key)
+        candidates.extend((item, version, usage) for usage in matching)
+    if not candidates:
+        return []
+
+    findings: list[BehaviorFinding] = []
+    seen: set[tuple[str, str, int]] = set()
+    for (item, version, usage), explanation in _judge(candidates, llm):
+        key = (item.symbol, usage.location.path, usage.location.line)
+        if key in seen:
+            continue
+        seen.add(key)
+        findings.append(
+            BehaviorFinding(
+                item.symbol,
+                item.nature,
+                item.source_sentence,
+                version,
+                usage.location,
+                explanation,
             )
+        )
     return findings

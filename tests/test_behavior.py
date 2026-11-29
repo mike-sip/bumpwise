@@ -153,10 +153,10 @@ def test_duplicate_symbol_location_deduplicated():
         [
             ChangeList(changes=[RENAMED, RENAMED]),
             JudgementList(items=[LocationJudgement(index=0, relevant=True, explanation="a")]),
-            JudgementList(items=[LocationJudgement(index=0, relevant=True, explanation="b")]),
         ]
     )
     assert len(analyze_behavior(LOG, IDX, "pydantic", llm)) == 1
+    assert len(llm.calls) == 2  # duplicate items are merged before the single judge call
 
 
 def test_llm_error_propagates():
@@ -203,3 +203,32 @@ def test_item_whose_sentence_is_in_no_single_section_is_dropped():
     )
     llm = FakeLLM([ChangeList(changes=[RENAMED])])  # joined text matches, no section does
     assert analyze_behavior(log, IDX, "pydantic", llm) == []
+
+
+def test_all_candidates_are_judged_in_one_call_with_global_indexes():
+    const = ChangeItem(
+        symbol="Field.const", nature="removed", source_sentence="`Field.const` removed", version="2.0"
+    )
+    idx = UsageIndex(
+        IDX.usages + [Usage("pydantic.Field.const", Location("app/api.py", 9), "x = Field.const")],
+        [],
+    )
+    llm = FakeLLM(
+        [
+            ChangeList(changes=[RENAMED, const]),
+            JudgementList(
+                items=[
+                    LocationJudgement(index=0, relevant=False, explanation="non"),
+                    LocationJudgement(index=1, relevant=True, explanation="const retiré"),
+                ]
+            ),
+        ]
+    )
+    got = analyze_behavior(LOG, idx, "pydantic", llm)
+    assert len(llm.calls) == 2  # one extraction + one judgement for every candidate
+    assert [(f.symbol, f.location, f.explanation) for f in got] == [
+        ("Field.const", Location("app/api.py", 9), "const retiré")
+    ]
+    judge_prompt = llm.calls[1]["user"]
+    assert "[0] app/models.py:58" in judge_prompt and "[1] app/api.py:9" in judge_prompt
+    assert "Config.orm_mode" in judge_prompt and "`Field.const` removed" in judge_prompt
