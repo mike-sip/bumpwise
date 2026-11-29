@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from urllib.parse import quote
 
 import httpx
 
@@ -48,7 +49,7 @@ class GitHub:
     def file_at(self, path: str, ref: str) -> str | None:
         """File contents at ``ref`` (raw media type: no 1 MB limit); None when absent."""
         response = self._client.get(
-            self._url(f"contents/{path}"),
+            self._url(f"contents/{quote(path)}"),  # a path may contain '#' or '?'
             headers={**self._headers, "Accept": "application/vnd.github.raw+json"},
             params={"ref": ref},
         )

@@ -45,7 +45,8 @@ class AnthropicLLM:
                 betas=_BETAS,
                 fallbacks="default",
             )
-        except (anthropic.APIError, pydantic.ValidationError) as exc:
+        except (anthropic.APIError, pydantic.ValidationError, ValueError) as exc:
+            # ValueError covers malformed JSON in the structured output.
             # Only the exception type is kept: never echo prompt contents.
             raise LLMError(f"LLM request failed: {type(exc).__name__}") from exc
         if message.stop_reason != "end_turn":

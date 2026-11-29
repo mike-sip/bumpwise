@@ -96,3 +96,15 @@ def test_file_at_reads_large_file_via_raw_media_type():
 
     gh, _ = make_gh(handler)
     assert gh.file_at("req.txt", "abc") == big
+
+
+def test_file_at_quotes_special_characters_in_path():
+    seen = []
+
+    def handler(request):
+        seen.append(request.url.raw_path.decode())
+        return httpx.Response(200, text="x==1\n")
+
+    gh = GitHub("tok", "o/r", client=httpx.Client(transport=httpx.MockTransport(handler)))
+    assert gh.file_at("reqs/#dev?.txt", "abc") == "x==1\n"
+    assert seen[0].startswith("/repos/o/r/contents/reqs/%23dev%3F.txt?")
