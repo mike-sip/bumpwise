@@ -113,3 +113,14 @@ def test_inline_comments_stripped():
 def test_poetry_range_constraint():
     text = '[tool.poetry.dependencies]\nx = ">=1.0,<2.0"\n'
     assert parse_versions("pyproject.toml", text) == {"x": "1.0"}
+
+
+def test_downgrade_is_not_an_update():
+    changes = [
+        FileChange(
+            "requirements.txt",
+            "pydantic==2.5.0\nrequests==2.31.0\n",
+            "pydantic==1.10.13\nrequests==2.32.3\n",
+        )
+    ]
+    assert detect_updates(changes) == [PackageUpdate("requests", "2.31.0", "2.32.3")]

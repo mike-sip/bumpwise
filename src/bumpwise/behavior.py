@@ -75,6 +75,14 @@ def source_is_verbatim(sentence: str, changelog_text: str) -> bool:
     return len(needle) >= _MIN_SENTENCE_CHARS and needle in _normalize(changelog_text)
 
 
+def _section_version(item: ChangeItem, changelog: Changelog) -> str | None:
+    """Version of the changelog section that really contains the sentence."""
+    for section in changelog.sections:
+        if source_is_verbatim(item.source_sentence, section.text):
+            return section.version
+    return None
+
+
 def _components(name: str, import_name: str) -> list[str]:
     prefix = import_name + "."
     name = name.removeprefix(prefix)
@@ -134,6 +142,9 @@ def analyze_behavior(
             continue
         if not _sentence_mentions_symbol(item):
             continue
+        version = _section_version(item, changelog)
+        if version is None:
+            continue
         matching = [u for u in index.usages if symbol_matches(item.symbol, u.qualname, import_name)]
         if not matching:
             continue
@@ -147,7 +158,7 @@ def analyze_behavior(
                     item.symbol,
                     item.nature,
                     item.source_sentence,
-                    item.version,
+                    version,
                     usage.location,
                     explanation,
                 )

@@ -165,8 +165,9 @@ def parse_versions(path: str, text: str) -> dict[str, str]:
 
 
 def _changed(old: str, new: str) -> bool:
+    """True only for an upgrade: a downgrade is not analyzed."""
     try:
-        return Version(old) != Version(new)
+        return Version(new) > Version(old)
     except InvalidVersion:
         return False
 

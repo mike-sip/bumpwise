@@ -180,3 +180,26 @@ def test_sentence_about_other_symbol_dropped_without_judge_call():
     llm = FakeLLM([ChangeList(changes=[item])])
     assert analyze_behavior(LOG, IDX, "pydantic", llm) == []
     assert len(llm.calls) == 1
+
+
+def test_version_comes_from_the_section_containing_the_sentence():
+    llm = FakeLLM(
+        [
+            ChangeList(changes=[RENAMED.model_copy(update={"version": "9.9"})]),
+            JudgementList(items=[LocationJudgement(index=0, relevant=True, explanation="x")]),
+        ]
+    )
+    got = analyze_behavior(LOG, IDX, "pydantic", llm)
+    assert [f.version for f in got] == ["2.0"]
+
+
+def test_item_whose_sentence_is_in_no_single_section_is_dropped():
+    log = Changelog(
+        [
+            ChangelogSection("2.0", "- `orm_mode` renamed to"),
+            ChangelogSection("2.1", "`from_attributes`"),
+        ],
+        "u",
+    )
+    llm = FakeLLM([ChangeList(changes=[RENAMED])])  # joined text matches, no section does
+    assert analyze_behavior(log, IDX, "pydantic", llm) == []
