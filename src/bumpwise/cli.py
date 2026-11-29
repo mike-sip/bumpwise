@@ -14,6 +14,7 @@ import httpx
 from bumpwise.core import run_check
 from bumpwise.detect import FileChange, detect_updates, is_dependency_file
 from bumpwise.github import GitHub
+from bumpwise.i18n import DEFAULT_LANGUAGE, LANGUAGES, normalize_language
 from bumpwise.llm import DEFAULT_MODEL, LLM, AnthropicLLM
 from bumpwise.models import (
     PackageReport,
@@ -38,13 +39,14 @@ def _build_parser() -> argparse.ArgumentParser:
     check.add_argument("--import-name")
     check.add_argument("--model", default=DEFAULT_MODEL)
     check.add_argument("--fail-on-breaking", action="store_true")
+    check.add_argument("--language", choices=LANGUAGES, default=DEFAULT_LANGUAGE)
     sub.add_parser("action", help="run as a GitHub Action on a pull request event")
     return parser
 
 
 def _check(args: argparse.Namespace) -> int:
     if not args.path.is_dir():
-        print(f"bumpwise : {args.path} n'est pas un dossier", file=sys.stderr)
+        print(f"bumpwise: {args.path} is not a directory", file=sys.stderr)
         return 1
     api_key = os.environ.get("ANTHROPIC_API_KEY")
     llm = AnthropicLLM(api_key, args.model) if api_key else None
@@ -55,7 +57,7 @@ def _check(args: argparse.Namespace) -> int:
         import_name=args.import_name,
         github_token=os.environ.get("GITHUB_TOKEN"),
     )
-    print(render([report]))
+    print(render([report], args.language))
     if args.fail_on_breaking and verdict(report) == Verdict.BREAKING:
         return 2
     return 0
@@ -87,7 +89,7 @@ def run_action(
     try:
         token = env.get("INPUT_GITHUB_TOKEN", "")
         if not token:
-            print("::warning::bumpwise : jeton GitHub absent")
+            print("::warning::bumpwise: missing GitHub token")
             return 0
         pull = json.loads(Path(env["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))[
             "pull_request"
@@ -110,7 +112,7 @@ def run_action(
             old = github.file_at(path, pull["base"]["sha"])
             new = github.file_at(path, pull["head"]["sha"])
             if old is None and new is None:
-                print(f"::warning::bumpwise : impossible de lire {path}")
+                print(f"::warning::bumpwise: could not read {path}")
             changes.append(FileChange(path, old, new))
         updates = detect_updates(changes)
         if not updates:
@@ -130,12 +132,13 @@ def run_action(
             )
             for update in updates
         ]
-        github.upsert_comment(number, render(reports))
+        language = normalize_language(env.get("INPUT_LANGUAGE"))
+        github.upsert_comment(number, render(reports, language))
         failing = env.get("INPUT_FAIL_ON_BREAKING", "").lower() == "true"
         return 2 if failing and overall_verdict(reports) == Verdict.BREAKING else 0
     except Exception as e:  # noqa: BLE001 - never fail the user's CI on our own error
         message = " ".join(f"{type(e).__name__}: {e}".split())
-        print(f"::warning::bumpwise : {message}")
+        print(f"::warning::bumpwise: {message}")
         return 0
     finally:
         if client is not None:

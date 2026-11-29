@@ -49,19 +49,10 @@ class Verdict(enum.IntEnum):
     BREAKING = 2
 
     @property
-    def label(self) -> str:
-        return _LABELS[self]
-
-    @property
     def emoji(self) -> str:
         return _EMOJIS[self]
 
 
-_LABELS = {
-    Verdict.NO_IMPACT: "aucun impact détecté",
-    Verdict.CHECK: "à vérifier",
-    Verdict.BREAKING: "cassant",
-}
 _EMOJIS = {
     Verdict.NO_IMPACT: "✅",
     Verdict.CHECK: "🔎",
@@ -70,9 +61,17 @@ _EMOJIS = {
 
 
 class BehaviorStatus(enum.StrEnum):
-    ANALYZED = "analysée"
-    NO_KEY = "sans clé"
-    NOT_ANALYZED = "non analysée"
+    ANALYZED = "analyzed"
+    NO_KEY = "no_key"
+    NOT_ANALYZED = "not_analyzed"
+
+
+@dataclass(frozen=True)
+class Reason:
+    """Why an analysis step could not run; `key` is translated by `bumpwise.i18n`."""
+
+    key: str
+    detail: str = ""
 
 
 @dataclass
@@ -80,10 +79,10 @@ class PackageReport:
     update: PackageUpdate
     used: bool = True
     signatures: list[SignatureFinding] = field(default_factory=list)
-    signature_error: str | None = None
+    signature_error: Reason | None = None
     behavior: list[BehaviorFinding] = field(default_factory=list)
     behavior_status: BehaviorStatus = BehaviorStatus.NO_KEY
-    behavior_reason: str | None = None
+    behavior_reason: Reason | None = None
 
 
 def verdict(report: PackageReport) -> Verdict:

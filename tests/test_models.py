@@ -3,6 +3,7 @@ from bumpwise.models import (
     Location,
     PackageReport,
     PackageUpdate,
+    Reason,
     SignatureFinding,
     Verdict,
     normalize_name,
@@ -30,7 +31,7 @@ def test_verdict_rules():
     assert verdict(_report()) is Verdict.NO_IMPACT
     assert verdict(_report(signatures=[SIG])) is Verdict.BREAKING
     assert verdict(_report(behavior=[BEH])) is Verdict.CHECK
-    assert verdict(_report(signature_error="FetchError: 404")) is Verdict.CHECK
+    assert verdict(_report(signature_error=Reason("signature_tool_error", "FetchError: 404"))) is Verdict.CHECK
     assert verdict(_report(used=False)) is Verdict.NO_IMPACT
 
 
@@ -42,7 +43,6 @@ def test_overall_verdict_is_worst():
     )
 
 
-def test_verdict_labels():
-    assert Verdict.BREAKING.label == "cassant" and Verdict.CHECK.label == "à vérifier"
-    assert Verdict.NO_IMPACT.label == "aucun impact détecté"
+def test_verdict_emojis():
+    assert (Verdict.NO_IMPACT.emoji, Verdict.CHECK.emoji, Verdict.BREAKING.emoji) == ("✅", "🔎", "⚠️")
     assert Verdict.CHECK.emoji == "🔎" and Verdict.BREAKING.emoji == "⚠️"

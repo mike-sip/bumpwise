@@ -11,7 +11,7 @@ inputs:
     required: false
     default: ""
   fail-on-breaking:
-    description: Fail the job when the verdict is "cassant".
+    description: Fail the job when the verdict is "breaking".
     required: false
     default: "false"
   llm-model:
@@ -22,6 +22,10 @@ inputs:
     description: 'Package to import-name mapping when they differ, e.g. "PyYAML=yaml, beautifulsoup4=bs4".'
     required: false
     default: ""
+  language:
+    description: Language of the PR comment ("en" or "fr").
+    required: false
+    default: "en"
   github-token:
     description: Token used to read the PR files and post the comment.
     required: false
@@ -40,5 +44,6 @@ runs:
         INPUT_FAIL_ON_BREAKING: ${{ inputs.fail-on-breaking }}
         INPUT_LLM_MODEL: ${{ inputs.llm-model }}
         INPUT_IMPORT_NAMES: ${{ inputs.import-names }}
+        INPUT_LANGUAGE: ${{ inputs.language }}
         INPUT_GITHUB_TOKEN: ${{ inputs.github-token }}
         WILLITBREAK_CACHE: ${{ runner.temp }}/willitbreak

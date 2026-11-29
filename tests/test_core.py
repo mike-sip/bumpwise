@@ -7,7 +7,7 @@ from bumpwise import core
 from bumpwise.changelog import Changelog, ChangelogError, ChangelogSection
 from bumpwise.core import run_check
 from bumpwise.llm import LLMError
-from bumpwise.models import BehaviorStatus, PackageUpdate, Verdict, verdict
+from bumpwise.models import BehaviorStatus, PackageUpdate, Reason, Verdict, verdict
 
 UPDATE = PackageUpdate("yaml", "5.4", "6.0")
 CHANGELOG = Changelog([ChangelogSection("6.0", "Something changed")], "test")
@@ -78,16 +78,17 @@ def test_empty_index_with_unparsed_files_is_check_not_unused(tmp_path, monkeypat
     )
     assert r.used is True
     assert calls == []
-    assert r.signature_error.startswith("fichiers non analysables : bad0.py, bad1.py")
-    assert "bad4.py" in r.signature_error and "bad5.py" not in r.signature_error
-    assert r.signature_error.endswith(" …")
+    assert r.signature_error.key == "unparsable_files"
+    assert r.signature_error.detail.startswith("bad0.py, bad1.py")
+    assert "bad4.py" in r.signature_error.detail and "bad5.py" not in r.signature_error.detail
+    assert r.signature_error.detail.endswith(" …")
     assert verdict(r) == Verdict.CHECK
 
 
 def test_unparsed_files_list_has_no_ellipsis_when_five_or_fewer(tmp_path):
     (tmp_path / "bad.py").write_text("def (:\n")
     r = run_check(UPDATE, tmp_path, llm=None)
-    assert r.signature_error == "fichiers non analysables : bad.py"
+    assert r.signature_error == Reason("unparsable_files", "bad.py")
 
 
 def test_without_key_behavior_is_no_key(project, monkeypatch):
@@ -106,7 +107,7 @@ def test_changelog_failure_keeps_signatures(project, monkeypatch):  # Review Foc
     r = run_check(UPDATE, project, llm=FakeLLM([]), signature_checker=breaking_checker(project))
     assert len(r.signatures) == 1 and r.signatures[0].symbol == "yaml.load"
     assert r.behavior_status == BehaviorStatus.NOT_ANALYZED
-    assert "403" in r.behavior_reason
+    assert "403" in r.behavior_reason.detail
     assert verdict(r) == Verdict.BREAKING
 
 
@@ -119,7 +120,7 @@ def test_llm_error_marks_not_analyzed(project, monkeypatch):
     )
     assert r.behavior_status == BehaviorStatus.NOT_ANALYZED
     assert r.behavior == []
-    assert r.behavior_reason == "réponse IA invalide"
+    assert r.behavior_reason == Reason("invalid_ai_response")
 
 
 def test_successful_behavior_analysis(project, monkeypatch):
@@ -147,7 +148,7 @@ def test_unexpected_behavior_exception_is_contained(project, monkeypatch):
     monkeypatch.setattr(core, "fetch_changelog", boom)
     r = run_check(UPDATE, project, llm=FakeLLM([]), signature_checker=empty_outcome_checker)
     assert r.behavior_status == BehaviorStatus.NOT_ANALYZED
-    assert r.behavior_reason == "erreur interne : KeyError"
+    assert r.behavior_reason == Reason("internal_error", "KeyError")
 
 
 def test_signature_error_recorded(project, monkeypatch):
@@ -160,7 +161,7 @@ def test_signature_error_recorded(project, monkeypatch):
         import_name="yaml",
         signature_checker=raising_checker(FetchError("no network")),
     )
-    assert r.signature_error and "FetchError" in r.signature_error
+    assert r.signature_error and "FetchError" in r.signature_error.detail
     assert r.signatures == []
     assert r.behavior_status == BehaviorStatus.ANALYZED
 
@@ -174,7 +175,7 @@ def test_unexpected_signature_exception_is_contained(project):
         signature_checker=raising_checker(ZeroDivisionError()),
     )
     # check_signatures wraps everything into SignatureError, so the message carries the type
-    assert r.signature_error is not None and "ZeroDivisionError" in r.signature_error
+    assert r.signature_error is not None and "ZeroDivisionError" in r.signature_error.detail
     assert r.behavior_status == BehaviorStatus.NO_KEY
 
 
@@ -184,7 +185,7 @@ def test_exception_outside_checker_in_signature_step_is_contained(project, monke
 
     monkeypatch.setattr(core, "check_signatures", boom)
     r = run_check(UPDATE, project, llm=None, import_name="yaml")
-    assert r.signature_error == "erreur interne : RuntimeError"
+    assert r.signature_error == Reason("internal_error", "RuntimeError")
 
 
 def test_default_import_name_used(tmp_path):
@@ -236,7 +237,7 @@ def test_index_failure_becomes_internal_error_not_exception(tmp_path, monkeypatc
     monkeypatch.setattr(core, "index_usages", boom)
     r = run_check(UPDATE, tmp_path, llm=None)
     assert r.used is True
-    assert r.signature_error == "erreur interne : PermissionError"
+    assert r.signature_error == Reason("internal_error", "PermissionError")
 
 
 def test_missing_root_does_not_raise(tmp_path):

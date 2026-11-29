@@ -10,17 +10,21 @@ import httpx
 from bumpwise.behavior import analyze_behavior
 from bumpwise.changelog import ChangelogError, fetch_changelog
 from bumpwise.llm import LLM, LLMError
-from bumpwise.models import BehaviorStatus, PackageReport, PackageUpdate
+from bumpwise.models import BehaviorStatus, PackageReport, PackageUpdate, Reason
 from bumpwise.signatures import SignatureError, check_signatures
 from bumpwise.usages import UsageIndex, default_import_name, index_usages
 
 _MAX_LISTED_UNPARSED = 5
 
 
-def _unparsed_message(unparsed: list[str]) -> str:
+def _unparsed_reason(unparsed: list[str]) -> Reason:
     shown = ", ".join(unparsed[:_MAX_LISTED_UNPARSED])
     more = " …" if len(unparsed) > _MAX_LISTED_UNPARSED else ""
-    return f"fichiers non analysables : {shown}{more}"
+    return Reason("unparsable_files", f"{shown}{more}")
+
+
+def _internal_error(e: Exception) -> Reason:
+    return Reason("internal_error", type(e).__name__)
 
 
 def _analyze_signatures(
@@ -35,9 +39,9 @@ def _analyze_signatures(
             report.update, root, import_name=import_name, **kwargs
         )
     except SignatureError as e:
-        report.signature_error = str(e)
+        report.signature_error = Reason("signature_tool_error", str(e))
     except Exception as e:  # noqa: BLE001 - run_check never raises for an analysis error
-        report.signature_error = f"erreur interne : {type(e).__name__}"
+        report.signature_error = _internal_error(e)
 
 
 def _analyze_behavior(
@@ -62,13 +66,13 @@ def _analyze_behavior(
         report.behavior_status = BehaviorStatus.ANALYZED
     except ChangelogError as e:
         report.behavior_status = BehaviorStatus.NOT_ANALYZED
-        report.behavior_reason = str(e)
+        report.behavior_reason = Reason(e.key, e.detail)
     except LLMError:
         report.behavior_status = BehaviorStatus.NOT_ANALYZED
-        report.behavior_reason = "réponse IA invalide"
+        report.behavior_reason = Reason("invalid_ai_response")
     except Exception as e:  # noqa: BLE001 - run_check never raises for an analysis error
         report.behavior_status = BehaviorStatus.NOT_ANALYZED
-        report.behavior_reason = f"erreur interne : {type(e).__name__}"
+        report.behavior_reason = _internal_error(e)
     finally:
         if owns_http:
             client.close()
@@ -89,12 +93,10 @@ def run_check(
     try:
         index = index_usages(root, import_name)
     except Exception as e:  # noqa: BLE001 - run_check never raises for an analysis error
-        return PackageReport(
-            update, used=True, signature_error=f"erreur interne : {type(e).__name__}"
-        )
+        return PackageReport(update, used=True, signature_error=_internal_error(e))
     if index.empty:
         if index.unparsed:
-            return PackageReport(update, used=True, signature_error=_unparsed_message(index.unparsed))
+            return PackageReport(update, used=True, signature_error=_unparsed_reason(index.unparsed))
         return PackageReport(update, used=False)
 
     report = PackageReport(update)

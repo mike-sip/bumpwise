@@ -51,7 +51,12 @@ class Changelog:
 
 
 class ChangelogError(Exception):
-    pass
+    """`key` names the reason for the comment (see bumpwise.i18n); `detail` is technical."""
+
+    def __init__(self, detail: str, key: str = "changelog_fetch_failed") -> None:
+        super().__init__(detail)
+        self.key = key
+        self.detail = detail
 
 
 def github_repo_from_urls(
@@ -140,9 +145,9 @@ def _get(http: httpx.Client, url: str, **kwargs) -> httpx.Response:
     try:
         response = http.get(url, **kwargs)
     except httpx.HTTPError as exc:
-        raise ChangelogError(f"erreur réseau sur {url} : {exc}") from exc
+        raise ChangelogError(f"network error on {url}: {exc}") from exc
     if response.status_code >= 400:
-        raise ChangelogError(f"HTTP {response.status_code} sur {url}")
+        raise ChangelogError(f"HTTP {response.status_code} on {url}")
     return response
 
 
@@ -151,7 +156,7 @@ def _get_json(http: httpx.Client, url: str, **kwargs) -> object:
     try:
         return response.json()
     except ValueError as exc:
-        raise ChangelogError(f"réponse JSON invalide sur {url}") from exc
+        raise ChangelogError(f"invalid JSON from {url}") from exc
 
 
 def _releases_sections(
@@ -165,7 +170,7 @@ def _releases_sections(
     for page in range(1, MAX_RELEASE_PAGES + 1):
         data = _get_json(http, base, params={"per_page": 100, "page": page}, headers=headers)
         if not isinstance(data, list):
-            raise ChangelogError(f"réponse inattendue sur {base}")
+            raise ChangelogError(f"unexpected response from {base}")
         for release in data:
             version = version_from_tag(str(release.get("tag_name") or ""))
             if version is not None:
@@ -191,14 +196,14 @@ def _download_limited(http: httpx.Client, url: str) -> bytes:
     try:
         with http.stream("GET", url, follow_redirects=True) as response:
             if response.status_code >= 400:
-                raise ChangelogError(f"HTTP {response.status_code} sur {url}")
+                raise ChangelogError(f"HTTP {response.status_code} on {url}")
             for chunk in response.iter_bytes():
                 size += len(chunk)
                 if size > MAX_SDIST_BYTES:
-                    raise ChangelogError(f"sdist trop gros (> {MAX_SDIST_BYTES} octets) : {url}")
+                    raise ChangelogError(f"sdist too large (> {MAX_SDIST_BYTES} bytes): {url}")
                 chunks.append(chunk)
     except httpx.HTTPError as exc:
-        raise ChangelogError(f"erreur réseau sur {url} : {exc}") from exc
+        raise ChangelogError(f"network error on {url}: {exc}") from exc
     return b"".join(chunks)
 
 
@@ -238,7 +243,7 @@ def _changelog_texts(blob: bytes, url: str) -> list[str]:
                     if stream is not None and not keep(depth, stream):
                         break
     except (tarfile.TarError, zipfile.BadZipFile, OSError, EOFError) as exc:
-        raise ChangelogError(f"archive sdist illisible : {url} ({exc})") from exc
+        raise ChangelogError(f"unreadable sdist archive: {url} ({exc})") from exc
     texts.sort(key=lambda pair: pair[0])
     return [text for _, text in texts]
 
@@ -318,11 +323,11 @@ def fetch_changelog(
     found = _merge(parts) if parts else None
     if found is None:
         reason = f" ({first_error})" if first_error else ""
-        raise ChangelogError(f"aucun changelog trouvé pour {package} {old} → {new}{reason}")
+        raise ChangelogError(f"{package} {old} → {new}{reason}", key="changelog_not_found")
 
     total = sum(len(s.text) for s in found.sections)
     if total > MAX_CHANGELOG_CHARS:
         raise ChangelogError(
-            f"changelog trop long ({total} caractères, max {MAX_CHANGELOG_CHARS})"
+            f"{total}, max {MAX_CHANGELOG_CHARS}", key="changelog_too_long"
         )
     return found

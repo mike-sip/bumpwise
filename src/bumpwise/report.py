@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+from bumpwise.i18n import DEFAULT_LANGUAGE, t
 from bumpwise.models import (
     BehaviorStatus,
     PackageReport,
+    Reason,
+    Verdict,
     overall_verdict,
     verdict,
 )
@@ -12,7 +15,6 @@ from bumpwise.models import (
 MARKER = "<!-- bumpwise:comment -->"
 MAX_COMMENT_CHARS = 60_000
 
-_FOOTER = "<sub>Analyse statique + IA ; ne remplace pas tes tests.</sub>"
 _TRUNCATION_RESERVE = 120
 _SEPARATOR = " " * 8
 
@@ -35,10 +37,10 @@ def _strip_package_prefix(symbol: str) -> str:
 class _Lines:
     """Output lines with a character budget applied to finding lines only."""
 
-    def __init__(self) -> None:
+    def __init__(self, footer: str) -> None:
         self.lines: list[str] = []
         self.size = 0
-        self.limit = MAX_COMMENT_CHARS - len(MARKER) - len(_FOOTER) - _TRUNCATION_RESERVE
+        self.limit = MAX_COMMENT_CHARS - len(MARKER) - len(footer) - _TRUNCATION_RESERVE
         self.skipped = 0
 
     def add(self, line: str) -> None:
@@ -52,22 +54,32 @@ class _Lines:
             self.skipped += 1
 
 
-def _header(reports: list[PackageReport]) -> str:
-    overall = overall_verdict(reports)
+def _label(lang: str, v: Verdict) -> str:
+    return f"{v.emoji} {t(lang, f'verdict.{v.name}')}"
+
+
+def _reason(lang: str, reason: Reason | None) -> str:
+    if reason is None:
+        return t(lang, "reason.unknown")
+    return _clean(t(lang, f"reason.{reason.key}", detail=reason.detail))
+
+
+def _header(reports: list[PackageReport], lang: str) -> str:
     if len(reports) == 1:
         update = reports[0].update
         title = f"{_clean(update.name)} {_clean(update.old)} → {_clean(update.new)}"
     else:
-        title = f"{len(reports)} paquets mis à jour"
-    return f"## 🔍 bumpwise — {title}{_SEPARATOR}Verdict : {overall.emoji} {overall.label}"
+        title = t(lang, "title_many", n=len(reports))
+    overall = _label(lang, overall_verdict(reports))
+    return f"## 🔍 bumpwise — {title}{_SEPARATOR}{t(lang, 'verdict')} {overall}"
 
 
-def _render_package(out: _Lines, report: PackageReport) -> None:
+def _render_package(out: _Lines, report: PackageReport, lang: str) -> None:
     if report.signature_error:
-        out.add(f"Changements de signature : non analysés ({_clean(report.signature_error)}).")
+        out.add(t(lang, "sig_not_analyzed", reason=_reason(lang, report.signature_error)))
         out.add("")
     elif report.signatures:
-        out.add(f"**Changements de signature qui touchent ton code ({len(report.signatures)})**")
+        out.add(f"**{t(lang, 'sig_heading', n=len(report.signatures))}**")
         for finding in report.signatures:
             symbol = _code(_strip_package_prefix(finding.symbol))
             for loc in finding.locations:
@@ -77,27 +89,29 @@ def _render_package(out: _Lines, report: PackageReport) -> None:
         out.add("")
 
     if report.behavior:
-        out.add(f"**Changements de comportement à vérifier ({len(report.behavior)})**")
+        out.add(f"**{t(lang, 'beh_heading', n=len(report.behavior))}**")
         for item in report.behavior:
             out.add_finding(
                 f"- {_clean(item.location.path)}:{item.location.line} — {_code(item.symbol)}"
-                f" : « {_clean(item.source_sentence)} » (changelog v{_clean(item.version)})"
+                f" : {t(lang, 'beh_quote', sentence=_clean(item.source_sentence))}"
+                f" (changelog v{_clean(item.version)})"
             )
         out.add("")
 
     if report.behavior_status is BehaviorStatus.ANALYZED:
-        out.add("Rien d'autre dans le changelog ne concerne les symboles que tu utilises.")
+        out.add(t(lang, "beh_nothing_else"))
     elif report.behavior_status is BehaviorStatus.NO_KEY:
-        out.add("Changements de comportement : non analysés (aucune clé IA configurée).")
+        out.add(t(lang, "beh_no_key"))
     else:
-        reason = _clean(report.behavior_reason or "raison inconnue")
-        out.add(f"Changements de comportement : non analysés ({reason}).")
+        out.add(t(lang, "beh_not_analyzed", reason=_reason(lang, report.behavior_reason)))
 
 
-def render(reports: list[PackageReport]) -> str:
-    out = _Lines()
+def render(reports: list[PackageReport], language: str = DEFAULT_LANGUAGE) -> str:
+    lang = language
+    footer = t(lang, "footer")
+    out = _Lines(footer)
     out.add(MARKER)
-    out.add(_header(reports))
+    out.add(_header(reports, lang))
     out.add("")
 
     used = [r for r in reports if r.used]
@@ -107,21 +121,21 @@ def render(reports: list[PackageReport]) -> str:
             update = report.update
             out.add(
                 f"### {_clean(update.name)} {_clean(update.old)} → {_clean(update.new)}"
-                f" — {v.emoji} {v.label}"
+                f" — {_label(lang, v)}"
             )
             out.add("")
-        _render_package(out, report)
+        _render_package(out, report, lang)
         out.add("")
 
     unused = sorted(_clean(r.update.name) for r in reports if not r.used)
     if unused:
-        out.add(f"Non importés directement par ton code : {', '.join(unused)}")
+        out.add(t(lang, "unused", names=", ".join(unused)))
         out.add("")
 
     if out.skipped:
-        out.add(f"… et {out.skipped} autres emplacements non affichés")
+        out.add(t(lang, "truncated", n=out.skipped))
         out.add("")
-    out.add(_FOOTER)
+    out.add(footer)
     return "\n".join(out.lines)
 
 

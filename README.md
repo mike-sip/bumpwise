@@ -1,30 +1,31 @@
 # bumpwise
 
-Sais si une mise à jour de dépendance casse ton code avant de merger. Une GitHub Action qui commente les PR Dependabot et Renovate avec les changements d'API et les changements de comportement du changelog qui touchent vraiment ton code, avec fichier et ligne.
+Know if a dependency upgrade breaks your code before you merge. A GitHub Action that comments on Dependabot & Renovate PRs with the API changes and changelog behavior changes that actually hit your call sites, with file and line.
 
-Un seul commentaire par PR, mis à jour à chaque exécution. En cas de doute, bumpwise écrit « à vérifier », jamais « cassant ».
+One comment per PR, updated on every run. When in doubt, bumpwise says "to check", never "breaking".
 
-## Exemple de commentaire
+## Example comment
 
 ```
-🔍 bumpwise — pydantic 1.10.13 → 2.5.0        Verdict : ⚠️ cassant
+🔍 bumpwise — pydantic 1.10.13 → 2.5.0        Verdict: ⚠️ breaking
 
-Changements de signature qui touchent ton code (2)
-- app/models.py:42 — `BaseModel.parse_obj()` supprimé → `model_validate()`
-- app/api.py:17 — `Field(regex=…)` : paramètre renommé en `pattern`
+Signature changes that affect your code (1)
+- app/models.py:42 — `BaseModel.parse_obj` : removed
 
-Changements de comportement à vérifier (1)
-- app/models.py:58 — `Config.orm_mode` : « renamed to from_attributes » (changelog v2.0)
+Behavior changes to check (1)
+- app/models.py:10 — `Field` : “raise `TypeError` in `Field` and `PrivateAttr`” (changelog v2.0a4)
 
-Rien d'autre dans le changelog ne concerne les symboles que tu utilises.
-<sub>Analyse statique + IA ; ne remplace pas tes tests.</sub>
+Nothing else in the changelog concerns the symbols you use.
+<sub>Static analysis + AI; does not replace your tests.</sub>
 ```
 
-Seuls les changements de signature détectés par analyse statique (willitbreak) peuvent produire le verdict « cassant ». La partie IA ne fait que signaler des points « à vérifier », et chacun cite la phrase exacte du changelog.
+Only signature changes found by static analysis ([willitbreak](https://pypi.org/project/willitbreak/)) can produce a "breaking" verdict. The AI part only flags points "to check", and each one quotes the exact changelog sentence it comes from.
 
-## Installation
+The comment can also be written in French (`language: fr`).
 
-Ajoute `.github/workflows/bumpwise.yml` :
+## Setup
+
+Add `.github/workflows/bumpwise.yml`:
 
 ```yaml
 on: pull_request
@@ -38,66 +39,68 @@ jobs:
       - uses: actions/checkout@v4
       - uses: <owner>/bumpwise@v1
         with:
-          llm-api-key: ${{ secrets.ANTHROPIC_API_KEY }}   # optionnel
-          fail-on-breaking: false                         # défaut
+          llm-api-key: ${{ secrets.ANTHROPIC_API_KEY }}   # optional
+          fail-on-breaking: false                         # default
 ```
 
-Remplace `<owner>` par le propriétaire du dépôt de l'Action. Garde le `GITHUB_TOKEN` par défaut : le commentaire est retrouvé grâce à son auteur `github-actions[bot]`, et un jeton personnel créerait des commentaires en double.
+Replace `<owner>` with the owner of the Action's repository. Keep the default `GITHUB_TOKEN`: the comment is found again through its author `github-actions[bot]`, and a personal token would create duplicate comments.
 
-Sans clé IA, bumpwise fonctionne en mode dégradé : signatures seulement.
+Without an AI key, bumpwise runs in degraded mode: signature changes only.
 
-### Pourquoi ma première exécution ne fait rien ?
+### Why does my first run do nothing?
 
-Les workflows déclenchés par une PR Dependabot sont traités comme venant d'un fork (vérifié dans la doc GitHub, « Automating Dependabot with GitHub Actions » et « Troubleshooting Dependabot on GitHub Actions ») :
+Workflows triggered by a Dependabot PR are treated as if they came from a fork (checked against GitHub's docs, "Automating Dependabot with GitHub Actions" and "Troubleshooting Dependabot on GitHub Actions"):
 
-- Seuls les **secrets Dependabot** sont disponibles, pas les secrets Actions. Crée `ANTHROPIC_API_KEY` dans *Settings > Secrets and variables > Dependabot*, avec exactement le même nom. Sinon la clé est vide et l'analyse du changelog est silencieusement ignorée.
-- Le `GITHUB_TOKEN` y est en **lecture seule** par défaut. Le bloc `permissions: { pull-requests: write, contents: read }` du workflow est obligatoire pour que le commentaire puisse être posté.
-- L'acteur est `dependabot[bot]`, d'où la condition `if` du workflow. Elle porte sur l'auteur de la PR, pour rester valable quand un humain relance le job.
+- Only **Dependabot secrets** are available, not Actions secrets. Create `ANTHROPIC_API_KEY` under *Settings > Secrets and variables > Dependabot*, with exactly the same name. Otherwise the key is empty and the changelog analysis is silently skipped.
+- The `GITHUB_TOKEN` is **read-only** by default there. The workflow's `permissions: { pull-requests: write, contents: read }` block is required for the comment to be posted.
+- The actor is `dependabot[bot]`, hence the workflow's `if`. It checks the PR author so that it still works when a human re-runs the job.
 
-Les PR Renovate (GitHub App) sont des PR normales du dépôt : les secrets Actions y sont disponibles. Si tu utilises les deux, crée la clé dans les deux endroits.
+Renovate PRs (GitHub App) are regular PRs from the repository: Actions secrets are available there. If you use both, create the key in both places.
 
 ## Inputs
 
-| Input | Défaut | Description |
+| Input | Default | Description |
 |---|---|---|
-| `llm-api-key` | `""` | Clé API Anthropic pour l'analyse du changelog. Optionnelle. |
-| `fail-on-breaking` | `"false"` | Fait échouer le job si le verdict est « cassant ». |
-| `llm-model` | `"claude-opus-5-5"` | Modèle utilisé pour l'analyse du changelog. |
-| `import-names` | `""` | Correspondances paquet=module quand les noms diffèrent. |
-| `github-token` | `${{ github.token }}` | Jeton pour lire la PR et poster le commentaire. |
+| `llm-api-key` | `""` | Anthropic API key for the changelog analysis. Optional. |
+| `fail-on-breaking` | `"false"` | Fail the job when the verdict is "breaking". |
+| `llm-model` | `"claude-opus-5-5"` | Model used for the changelog analysis. |
+| `import-names` | `""` | Package=module mappings when the names differ. |
+| `language` | `"en"` | Language of the comment: `en` or `fr`. |
+| `github-token` | `${{ github.token }}` | Token used to read the PR and post the comment. |
 
 ### `import-names`
 
-Par défaut, le nom d'import est déduit du nom du paquet. Quand ils diffèrent, déclare-le, séparé par des virgules :
+By default the import name is derived from the package name, with built-in mappings for common mismatches (PyYAML → `yaml`, Pillow → `PIL`, beautifulsoup4 → `bs4`, …). For other cases, declare them, comma-separated:
 
 ```yaml
 with:
-  import-names: "PyYAML=yaml, beautifulsoup4=bs4"
+  import-names: "my-dist=my_module, other-dist=other"
 ```
 
-## Ligne de commande
+## Command line
 
-Pour tester en local :
+To try it locally:
 
 ```
 bumpwise check pydantic --from 1.10.13 --to 2.5.0 .
 ```
 
-Options : `--import-name`, `--model`, `--fail-on-breaking`. La clé IA se lit dans `ANTHROPIC_API_KEY`, un jeton GitHub optionnel dans `GITHUB_TOKEN`.
+Options: `--import-name`, `--model`, `--language`, `--fail-on-breaking`. The AI key is read from `ANTHROPIC_API_KEY`, an optional GitHub token from `GITHUB_TOKEN`.
 
-## Ce qui est envoyé au fournisseur IA
+## What is sent to the AI provider
 
-Uniquement, et seulement si tu fournis une clé : des extraits de 7 lignes de ton code autour des usages des symboles concernés (avec les chemins de fichiers et les numéros de ligne), et le texte du changelog. Rien d'autre. Sans clé, rien ne quitte la CI.
+Only if you provide a key: the changelog entries that name a symbol your code uses, and 7-line snippets of your code around those usages (with file paths and line numbers). Nothing else. Without a key, nothing leaves the CI.
 
-## Limites
+## Limitations
 
-- Python seulement.
-- PR Dependabot et Renovate seulement, pas les mises à jour écrites à la main.
-- Les fichiers de dépendances de plus de 100 Mo (limite de l'API contents de GitHub) ne sont pas lus ; un avertissement est alors affiché dans les logs.
-- L'analyse ne remplace pas tes tests. Elle ne propose pas de correctif automatique.
-- Un paramètre nouvellement obligatoire n'est signalé que si l'appel l'omet clairement (appel sans argument positionnel) : certaines casses de ce type ne sont donc pas signalées.
-- willitbreak est en bêta ; sa version est épinglée.
+- Python only.
+- Dependabot and Renovate PRs only, not hand-written upgrades.
+- Dependency files over 100 MB (GitHub contents API limit) are not read; a warning is printed in the logs.
+- The analysis does not replace your tests, and does not propose automatic fixes.
+- A newly required parameter is only reported when the call clearly omits it (call without positional arguments), so some breaks of that kind are not reported.
+- Behavior changes are only found if the changelog (GitHub releases or the packaged changelog file) mentions them; changes documented only in a migration guide are not seen.
+- willitbreak is in beta; its version is pinned.
 
-## Licence
+## License
 
 MIT

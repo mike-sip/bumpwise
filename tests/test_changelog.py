@@ -195,7 +195,7 @@ def test_too_long_raises():
             200, json=[{"tag_name": "v2.0.0", "body": "x" * (MAX_CHANGELOG_CHARS + 1)}]
         )
 
-    with make_client(handler) as http, pytest.raises(ChangelogError, match="changelog trop long"):
+    with make_client(handler) as http, pytest.raises(ChangelogError, match="max"):
         fetch_changelog("pydantic", "1.0", "2.0.0", http=http)
 
 

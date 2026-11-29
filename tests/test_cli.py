@@ -23,7 +23,7 @@ def breaking_report(update):
 def test_cli_check_prints_comment_and_exit_codes(tmp_path, capsys, monkeypatch):
     monkeypatch.setattr(cli, "run_check", lambda update, root, **kw: breaking_report(update))
     assert main([*ARGS, str(tmp_path)]) == 0
-    assert "Verdict : ⚠️ cassant" in capsys.readouterr().out
+    assert "Verdict: ⚠️ breaking" in capsys.readouterr().out
     assert main([*ARGS, str(tmp_path), "--fail-on-breaking"]) == 2
 
 
@@ -218,7 +218,7 @@ def test_action_missing_token_warns(tmp_path, capsys):
     env = env_for(tmp_path)
     env["INPUT_GITHUB_TOKEN"] = ""
     assert run_action(env) == 0
-    assert "::warning::bumpwise : jeton GitHub absent" in capsys.readouterr().out
+    assert "::warning::bumpwise: missing GitHub token" in capsys.readouterr().out
 
 
 def test_action_wired_in_main(monkeypatch):
@@ -254,7 +254,7 @@ def test_action_warns_when_dependency_file_unreadable(tmp_path, capsys):
     gh = FakeGitHub(["requirements.txt", "README.md"])
     assert run_action(env_for(tmp_path), github=gh) == 0
     out = capsys.readouterr().out
-    assert "::warning::bumpwise : impossible de lire requirements.txt" in out
+    assert "::warning::bumpwise: could not read requirements.txt" in out
     assert "README.md" not in out
 
 
@@ -265,7 +265,7 @@ def test_action_warning_is_single_line(tmp_path, capsys):
 
     assert run_action(env_for(tmp_path), github=Multiline([])) == 0
     out = capsys.readouterr().out.strip()
-    assert out == "::warning::bumpwise : RuntimeError: line one line two ::error::injected"
+    assert out == "::warning::bumpwise: RuntimeError: line one line two ::error::injected"
 
 
 def test_action_end_to_end_with_real_pipeline(tmp_path):
@@ -309,4 +309,29 @@ def test_action_end_to_end_with_real_pipeline(tmp_path):
     assert posts[0].startswith(MARKER)
     assert "app/models.py:3" in posts[0]
     assert "BaseModel.parse_obj" in posts[0]
-    assert "cassant" in posts[0]
+    assert "breaking" in posts[0]
+
+
+def test_cli_language_option(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(cli, "run_check", lambda update, root, **kw: breaking_report(update))
+    assert main([*ARGS, str(tmp_path), "--language", "fr"]) == 0
+    assert "Verdict : ⚠️ cassant" in capsys.readouterr().out
+
+
+def test_action_language_input(tmp_path, monkeypatch):
+    posts = []
+
+    class FakeGitHub:
+        def pr_files(self, number):
+            return ["requirements.txt"]
+
+        def file_at(self, path, ref):
+            return "pydantic==1.10.13\n" if ref == "BASE" else "pydantic==2.5.0\n"
+
+        def upsert_comment(self, number, body):
+            posts.append(body)
+
+    for language, expected in (("fr", "Verdict : ⚠️ cassant"), ("", "Verdict: ⚠️ breaking")):
+        env = env_for(tmp_path, INPUT_LANGUAGE=language)
+        assert run_action(env, github=FakeGitHub(), checker=lambda u, root, **kw: breaking_report(u)) == 0
+        assert expected in posts[-1]
