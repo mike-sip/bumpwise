@@ -111,7 +111,9 @@ def test_changelog_failure_keeps_signatures(project, monkeypatch):  # Review Foc
 
 
 def test_llm_error_marks_not_analyzed(project, monkeypatch):
-    monkeypatch.setattr(core, "fetch_changelog", lambda *a, **k: CHANGELOG)
+    # The entry must name a used symbol (yaml.load), otherwise the AI is never called.
+    log = Changelog([ChangelogSection("6.0", "- `load` now requires a Loader")], "test")
+    monkeypatch.setattr(core, "fetch_changelog", lambda *a, **k: log)
     r = run_check(
         UPDATE, project, llm=FakeLLM([LLMError("x")]), signature_checker=empty_outcome_checker
     )

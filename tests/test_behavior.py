@@ -116,7 +116,7 @@ def test_prompts_treat_inputs_as_data_and_send_only_snippets():
     for call in llm.calls:
         assert "not instructions" in call["system"]
     assert "pydantic" in llm.calls[0]["user"]
-    assert LOG.text in llm.calls[0]["user"]
+    assert "`orm_mode` renamed to `from_attributes`" in llm.calls[0]["user"]
     assert "[0] app/models.py:58\norm_mode = True" in llm.calls[1]["user"]
 
 
@@ -232,3 +232,42 @@ def test_all_candidates_are_judged_in_one_call_with_global_indexes():
     judge_prompt = llm.calls[1]["user"]
     assert "[0] app/models.py:58" in judge_prompt and "[1] app/api.py:9" in judge_prompt
     assert "Config.orm_mode" in judge_prompt and "`Field.const` removed" in judge_prompt
+
+
+def test_extraction_only_sees_changelog_entries_naming_an_imported_symbol():
+    log = Changelog(
+        [
+            ChangelogSection(
+                "2.0",
+                "- `orm_mode` renamed\n  to `from_attributes`\n- `Field.const` removed\n"
+                "- Faster JSON parsing",
+            ),
+            ChangelogSection("2.0b1", "- Drop Python 3.7"),
+        ],
+        "u",
+    )
+    llm = FakeLLM([ChangeList(changes=[])])
+    analyze_behavior(log, IDX, "pydantic", llm)
+    prompt = llm.calls[0]["user"]
+    assert "`orm_mode` renamed\n  to `from_attributes`" in prompt  # wrapped bullet kept whole
+    assert "Field.const" not in prompt and "Faster JSON" not in prompt
+    assert "Drop Python 3.7" not in prompt and "2.0b1" not in prompt
+
+
+def test_no_changelog_entry_names_an_imported_symbol_means_no_ai_call():
+    log = Changelog([ChangelogSection("2.0", "- `Field.const` removed\n- Faster JSON parsing")], "u")
+    llm = FakeLLM([])
+    assert analyze_behavior(log, IDX, "pydantic", llm) == []
+    assert llm.calls == []
+
+
+def test_prefilter_keeps_verbatim_check_on_the_full_changelog():
+    # The cited sentence is checked against the full text, not only the excerpt.
+    llm = FakeLLM(
+        [
+            ChangeList(changes=[RENAMED]),
+            JudgementList(items=[LocationJudgement(index=0, relevant=True, explanation="x")]),
+        ]
+    )
+    got = analyze_behavior(LOG, IDX, "pydantic", llm)
+    assert [(f.symbol, f.version) for f in got] == [("Config.orm_mode", "2.0")]

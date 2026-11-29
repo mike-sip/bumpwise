@@ -7,7 +7,7 @@ from typing import Literal
 
 import pydantic
 
-from bumpwise.changelog import Changelog
+from bumpwise.changelog import Changelog, ChangelogSection
 from bumpwise.llm import LLM
 from bumpwise.models import BehaviorFinding
 from bumpwise.usages import Usage, UsageIndex
@@ -134,14 +134,54 @@ def _judge(candidates: list[_Candidate], llm: LLM) -> list[tuple[_Candidate, str
     ]
 
 
+_BLOCK_START_RE = re.compile(r"^\s*(?:[-*+]\s|\d+[.)]\s|#)")
+
+
+def _blocks(text: str) -> list[str]:
+    """Split a section into entries: a bullet or paragraph with its wrapped lines."""
+    blocks: list[list[str]] = []
+    for line in text.splitlines():
+        if not line.strip():
+            blocks.append([])
+        elif _BLOCK_START_RE.match(line) or not blocks:
+            blocks.append([line])
+        else:
+            blocks[-1].append(line)
+    return ["\n".join(b) for b in blocks if b]
+
+
+def _excerpt(changelog: Changelog, index: UsageIndex, import_name: str) -> Changelog:
+    """Keep only entries naming the last component of a symbol the code uses.
+
+    A change can only become a finding if its sentence names the symbol's last
+    component and that symbol suffix-matches a usage, so entries naming none of
+    those components can never produce a finding: dropping them loses nothing.
+    """
+    names = {
+        _normalize(parts[-1])
+        for u in index.usages
+        if (parts := _components(u.qualname, import_name))
+    }
+    names.discard("")
+    sections = []
+    for section in changelog.sections:
+        kept = [b for b in _blocks(section.text) if any(n in _normalize(b) for n in names)]
+        if kept:
+            sections.append(ChangelogSection(section.version, "\n".join(kept)))
+    return Changelog(sections, changelog.source_url)
+
+
 def analyze_behavior(
     changelog: Changelog, index: UsageIndex, import_name: str, llm: LLM
 ) -> list[BehaviorFinding]:
     """Raise LLMError if extraction or a judgement is unusable."""
-    text = changelog.text
+    text = changelog.text  # verbatim checks always use the full changelog
+    excerpt = _excerpt(changelog, index, import_name)
+    if not excerpt.sections:
+        return []
     extracted = llm.parse(
         system=_EXTRACT_SYSTEM,
-        user=f"Package: {import_name}\n\nChangelog:\n{text}",
+        user=f"Package: {import_name}\n\nChangelog:\n{excerpt.text}",
         schema=ChangeList,
     )
     candidates: list[_Candidate] = []
