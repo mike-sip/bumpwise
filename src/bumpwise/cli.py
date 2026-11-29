@@ -43,6 +43,9 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 def _check(args: argparse.Namespace) -> int:
+    if not args.path.is_dir():
+        print(f"bumpwise : {args.path} n'est pas un dossier", file=sys.stderr)
+        return 1
     api_key = os.environ.get("ANTHROPIC_API_KEY")
     llm = AnthropicLLM(api_key, args.model) if api_key else None
     report = run_check(
@@ -77,6 +80,7 @@ def run_action(
     github: GitHub | None = None,
     llm_factory: Callable[[str, str], LLM] = AnthropicLLM,
     checker: Callable[..., PackageReport] = run_check,
+    signature_checker: Callable | None = None,
 ) -> int:
     """GitHub Action entry point. An internal error is a warning, never a CI failure."""
     client: httpx.Client | None = None
@@ -99,15 +103,15 @@ def run_action(
                 client=client,
             )
         number = pull["number"]
-        changes = [
-            FileChange(
-                path,
-                github.file_at(path, pull["base"]["sha"]),
-                github.file_at(path, pull["head"]["sha"]),
-            )
-            for path in github.pr_files(number)
-            if is_dependency_file(path)
-        ]
+        changes = []
+        for path in github.pr_files(number):
+            if not is_dependency_file(path):
+                continue
+            old = github.file_at(path, pull["base"]["sha"])
+            new = github.file_at(path, pull["head"]["sha"])
+            if old is None and new is None:
+                print(f"::warning::bumpwise : impossible de lire {path}")
+            changes.append(FileChange(path, old, new))
         updates = detect_updates(changes)
         if not updates:
             return 0
@@ -122,6 +126,7 @@ def run_action(
                 llm=llm,
                 import_name=import_names.get(normalize_name(update.name)),
                 github_token=token,
+                **({} if signature_checker is None else {"signature_checker": signature_checker}),
             )
             for update in updates
         ]
@@ -129,7 +134,8 @@ def run_action(
         failing = env.get("INPUT_FAIL_ON_BREAKING", "").lower() == "true"
         return 2 if failing and overall_verdict(reports) == Verdict.BREAKING else 0
     except Exception as e:  # noqa: BLE001 - never fail the user's CI on our own error
-        print(f"::warning::bumpwise : {type(e).__name__}: {e}")
+        message = " ".join(f"{type(e).__name__}: {e}".split())
+        print(f"::warning::bumpwise : {message}")
         return 0
     finally:
         if client is not None:

@@ -4,6 +4,7 @@ import httpx
 
 from bumpwise import cli
 from bumpwise.cli import main, parse_import_names, run_action
+from bumpwise.github import GitHub
 from bumpwise.models import BehaviorStatus, Location, PackageReport, PackageUpdate, SignatureFinding
 from bumpwise.report import MARKER
 
@@ -239,3 +240,73 @@ def test_action_builds_client_with_default_api_url(tmp_path, monkeypatch):
     env = env_for(tmp_path, GITHUB_API_URL="")
     assert run_action(env, checker=lambda u, r, **kw: PackageReport(u)) == 0
     assert made == {"token": "tok", "repo": "o/r", "api_url": "https://api.github.com"}
+
+
+def test_check_rejects_missing_or_non_directory_path(tmp_path, capsys):
+    assert main([*ARGS, str(tmp_path / "absent")]) == 1
+    assert "absent" in capsys.readouterr().err
+    afile = tmp_path / "f.txt"
+    afile.write_text("x")
+    assert main([*ARGS, str(afile)]) == 1
+
+
+def test_action_warns_when_dependency_file_unreadable(tmp_path, capsys):
+    gh = FakeGitHub(["requirements.txt", "README.md"])
+    assert run_action(env_for(tmp_path), github=gh) == 0
+    out = capsys.readouterr().out
+    assert "::warning::bumpwise : impossible de lire requirements.txt" in out
+    assert "README.md" not in out
+
+
+def test_action_warning_is_single_line(tmp_path, capsys):
+    class Multiline(FakeGitHub):
+        def pr_files(self, number):
+            raise RuntimeError("line one\nline two\n::error::injected")
+
+    assert run_action(env_for(tmp_path), github=Multiline([])) == 0
+    out = capsys.readouterr().out.strip()
+    assert out == "::warning::bumpwise : RuntimeError: line one line two ::error::injected"
+
+
+def test_action_end_to_end_with_real_pipeline(tmp_path):
+    from willitbreak import Change, Finding, Outcome, Reference
+
+    (tmp_path / "app").mkdir()
+    (tmp_path / "app" / "models.py").write_text(
+        "from pydantic import BaseModel\n\nBaseModel.parse_obj({})\n", encoding="utf-8"
+    )
+
+    def signature_checker(package, old, new, paths, *, import_name=None):
+        ref = Reference(
+            qualname="pydantic.BaseModel.parse_obj",
+            path=str(tmp_path / "app" / "models.py"),
+            lineno=3,
+            col=0,
+        )
+        change = Change("pydantic.BaseModel.parse_obj", "removed", "removed")
+        return Outcome(package, old, new, findings=[Finding(change=change, references=[ref])])
+
+    posts = []
+
+    def handler(request):
+        path = request.url.path
+        if path == "/repos/o/r/pulls/7/files":
+            return httpx.Response(200, json=[{"filename": "requirements.txt"}])
+        if path == "/repos/o/r/contents/requirements.txt":
+            old = request.url.params["ref"] == "BASE"
+            return httpx.Response(200, text="pydantic==1.10.13\n" if old else "pydantic==2.5.0\n")
+        if path == "/repos/o/r/issues/7/comments" and request.method == "GET":
+            return httpx.Response(200, json=[])
+        if path == "/repos/o/r/issues/7/comments" and request.method == "POST":
+            posts.append(json.loads(request.content)["body"])
+            return httpx.Response(201, json={})
+        return httpx.Response(404, json={})
+
+    gh = GitHub("tok", "o/r", client=httpx.Client(transport=httpx.MockTransport(handler)))
+    code = run_action(env_for(tmp_path), github=gh, signature_checker=signature_checker)
+    assert code == 0
+    assert len(posts) == 1
+    assert posts[0].startswith(MARKER)
+    assert "app/models.py:3" in posts[0]
+    assert "BaseModel.parse_obj" in posts[0]
+    assert "cassant" in posts[0]

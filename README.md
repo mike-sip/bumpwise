@@ -29,6 +29,7 @@ Ajoute `.github/workflows/bumpwise.yml` :
 ```yaml
 on: pull_request
 permissions: { pull-requests: write, contents: read }
+concurrency: { group: "bumpwise-${{ github.event.pull_request.number }}", cancel-in-progress: true }
 jobs:
   bumpwise:
     if: github.event.pull_request.user.login == 'dependabot[bot]' || github.event.pull_request.user.login == 'renovate[bot]'
@@ -86,13 +87,13 @@ Options : `--import-name`, `--model`, `--fail-on-breaking`. La clé IA se lit da
 
 ## Ce qui est envoyé au fournisseur IA
 
-Uniquement, et seulement si tu fournis une clé : des extraits de 7 lignes de ton code autour des usages des symboles concernés, et le texte du changelog. Rien d'autre. Sans clé, rien ne quitte la CI.
+Uniquement, et seulement si tu fournis une clé : des extraits de 7 lignes de ton code autour des usages des symboles concernés (avec les chemins de fichiers et les numéros de ligne), et le texte du changelog. Rien d'autre. Sans clé, rien ne quitte la CI.
 
 ## Limites
 
 - Python seulement.
 - PR Dependabot et Renovate seulement, pas les mises à jour écrites à la main.
-- Les fichiers de dépendances de plus de 1 Mo (limite de l'API contents de GitHub) ne sont pas lus.
+- Les fichiers de dépendances de plus de 100 Mo (limite de l'API contents de GitHub) ne sont pas lus ; un avertissement est alors affiché dans les logs.
 - L'analyse ne remplace pas tes tests. Elle ne propose pas de correctif automatique.
 - Un paramètre nouvellement obligatoire n'est signalé que si l'appel l'omet clairement (appel sans argument positionnel) : certaines casses de ce type ne sont donc pas signalées.
 - willitbreak est en bêta ; sa version est épinglée.
