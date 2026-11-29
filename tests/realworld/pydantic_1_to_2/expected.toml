@@ -1,0 +1,10 @@
+package = "pydantic"
+old = "1.10.13"
+new = "2.5.0"
+[signatures]
+required = []
+allowed = []
+[behavior]
+# Field(regex=...) at line 10 really breaks in pydantic 2 (`regex` removed, use `pattern`).
+# Found from the 2.0a4 note "raise `TypeError` in `Field` and `PrivateAttr`" (checked 2026-11-29).
+allowed = [["Field", "app/models.py", 10]]

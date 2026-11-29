@@ -1,2 +1,106 @@
 # bumpwise
-Know if a dependency upgrade breaks your code before you merge. A GitHub Action that comments on Dependabot &amp; Renovate PRs with the API changes and changelog behavior changes that actually hit your call sites, with file and line.
+
+Know if a dependency upgrade breaks your code before you merge. A GitHub Action that comments on Dependabot & Renovate PRs with the API changes and changelog behavior changes that actually hit your call sites, with file and line.
+
+One comment per PR, updated on every run. When in doubt, bumpwise says "to check", never "breaking".
+
+## Example comment
+
+```
+🔍 bumpwise — pydantic 1.10.13 → 2.5.0        Verdict: ⚠️ breaking
+
+Signature changes that affect your code (1)
+- app/models.py:42 — `BaseModel.parse_obj` : removed
+
+Behavior changes to check (1)
+- app/models.py:10 — `Field` : “raise `TypeError` in `Field` and `PrivateAttr`” (changelog v2.0a4)
+
+Nothing else in the changelog concerns the symbols you use.
+<sub>Static analysis + AI; does not replace your tests.</sub>
+```
+
+Only signature changes found by static analysis ([willitbreak](https://pypi.org/project/willitbreak/)) can produce a "breaking" verdict. The AI part only flags points "to check", and each one quotes the exact changelog sentence it comes from.
+
+The comment can also be written in French (`language: fr`).
+
+## Setup
+
+Add `.github/workflows/bumpwise.yml`:
+
+```yaml
+on: pull_request
+permissions: { pull-requests: write, contents: read }
+concurrency: { group: "bumpwise-${{ github.event.pull_request.number }}", cancel-in-progress: true }
+jobs:
+  bumpwise:
+    if: github.event.pull_request.user.login == 'dependabot[bot]' || github.event.pull_request.user.login == 'renovate[bot]'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: <owner>/bumpwise@v1
+        with:
+          llm-api-key: ${{ secrets.ANTHROPIC_API_KEY }}   # optional
+          fail-on-breaking: false                         # default
+```
+
+Replace `<owner>` with the owner of the Action's repository. Keep the default `GITHUB_TOKEN`: the comment is found again through its author `github-actions[bot]`, and a personal token would create duplicate comments.
+
+Without an AI key, bumpwise runs in degraded mode: signature changes only.
+
+### Why does my first run do nothing?
+
+Workflows triggered by a Dependabot PR are treated as if they came from a fork (checked against GitHub's docs, "Automating Dependabot with GitHub Actions" and "Troubleshooting Dependabot on GitHub Actions"):
+
+- Only **Dependabot secrets** are available, not Actions secrets. Create `ANTHROPIC_API_KEY` under *Settings > Secrets and variables > Dependabot*, with exactly the same name. Otherwise the key is empty and the changelog analysis is silently skipped.
+- The `GITHUB_TOKEN` is **read-only** by default there. The workflow's `permissions: { pull-requests: write, contents: read }` block is required for the comment to be posted.
+- The actor is `dependabot[bot]`, hence the workflow's `if`. It checks the PR author so that it still works when a human re-runs the job.
+
+Renovate PRs (GitHub App) are regular PRs from the repository: Actions secrets are available there. If you use both, create the key in both places.
+
+## Inputs
+
+| Input | Default | Description |
+|---|---|---|
+| `llm-api-key` | `""` | Anthropic API key for the changelog analysis. Optional. |
+| `fail-on-breaking` | `"false"` | Fail the job when the verdict is "breaking". |
+| `llm-model` | `"claude-opus-5-5"` | Model used for the changelog analysis. |
+| `import-names` | `""` | Package=module mappings when the names differ. |
+| `language` | `"en"` | Language of the comment: `en` or `fr`. |
+| `github-token` | `${{ github.token }}` | Token used to read the PR and post the comment. |
+
+### `import-names`
+
+By default the import name is derived from the package name, with built-in mappings for common mismatches (PyYAML → `yaml`, Pillow → `PIL`, beautifulsoup4 → `bs4`, …). For other cases, declare them, comma-separated:
+
+```yaml
+with:
+  import-names: "my-dist=my_module, other-dist=other"
+```
+
+## Command line
+
+To try it locally:
+
+```
+bumpwise check pydantic --from 1.10.13 --to 2.5.0 .
+```
+
+Options: `--import-name`, `--model`, `--language`, `--fail-on-breaking`. The AI key is read from `ANTHROPIC_API_KEY`, an optional GitHub token from `GITHUB_TOKEN`.
+
+## What is sent to the AI provider
+
+Only if you provide a key: the changelog entries that name a symbol your code uses, and 7-line snippets of your code around those usages (with file paths and line numbers). Nothing else. Without a key, nothing leaves the CI.
+
+## Limitations
+
+- Python only.
+- Dependabot and Renovate PRs only, not hand-written upgrades.
+- Dependency files over 100 MB (GitHub contents API limit) are not read; a warning is printed in the logs.
+- The analysis does not replace your tests, and does not propose automatic fixes.
+- A newly required parameter is only reported when the call clearly omits it (call without positional arguments), so some breaks of that kind are not reported.
+- Behavior changes are only found if the changelog (GitHub releases or the packaged changelog file) mentions them; changes documented only in a migration guide are not seen.
+- willitbreak is in beta; its version is pinned.
+
+## License
+
+MIT
