@@ -94,6 +94,7 @@ Uniquement, et seulement si tu fournis une clé : des extraits de 7 lignes de to
 - PR Dependabot et Renovate seulement, pas les mises à jour écrites à la main.
 - Les fichiers de dépendances de plus de 1 Mo (limite de l'API contents de GitHub) ne sont pas lus.
 - L'analyse ne remplace pas tes tests. Elle ne propose pas de correctif automatique.
+- Un paramètre nouvellement obligatoire n'est signalé que si l'appel l'omet clairement (appel sans argument positionnel) : certaines casses de ce type ne sont donc pas signalées.
 - willitbreak est en bêta ; sa version est épinglée.
 
 ## Licence

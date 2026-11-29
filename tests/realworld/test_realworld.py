@@ -1,4 +1,14 @@
-"""Real-world upgrade suite. Sample projects under */project/ are data, not tests."""
+"""Real-world upgrade suite. Sample projects under */project/ are data, not tests.
+
+Guards: (1) no false alarm on any case (pydantic, sqlalchemy, requests, urllib3): every
+signature finding must be listed in `allowed`; (2) positive detection on urllib3, where
+`Retry(method_whitelist=...)` (removed in urllib3 2.0 for `allowed_methods`) must be found.
+
+Known gaps (not detected, so not in `required`): pydantic `parse_obj` / `Field(regex=)` still
+exist in v2 and `Config.orm_mode` is behavior; sqlalchemy `engine.execute` / `select([..])`
+are method calls on instances; `new-required` parameters are only reported when a call clearly
+omits them. Behavior checks need ANTHROPIC_API_KEY and are skipped without it.
+"""
 
 from __future__ import annotations
 

@@ -1,0 +1,8 @@
+package = "urllib3"
+old = "1.26.18"
+new = "2.2.1"
+[signatures]
+required = [["Retry", "app/client.py", 3]]
+allowed = [["Retry", "app/client.py", 3]]
+[behavior]
+allowed = []

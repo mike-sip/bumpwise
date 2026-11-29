@@ -37,7 +37,8 @@ def _provably_missing(change, ref) -> bool:
 
     willitbreak flags every call, but the parameter's slot is unknown (e.g. 1.4 ``*args``
     became named parameters), so a call passing positional arguments cannot be judged.
-    Anything undeterminable is dropped: never a false "cassant".
+    Anything undeterminable is dropped: never a false "cassant". Known limit (documented in
+    the README): some real new-required breaks are therefore not reported.
     """
     if not ref.called or ref.positional != 0 or ref.splatted_keywords:
         return False
