@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 from bumpwise.i18n import DEFAULT_LANGUAGE, t
 from bumpwise.models import (
     BehaviorStatus,
@@ -19,14 +21,29 @@ _TRUNCATION_RESERVE = 120
 _SEPARATOR = " " * 8
 
 
-def _clean(text: str) -> str:
-    """Neutralize untrusted text: no HTML, no mentions, single line."""
+_MAX_FIELD_CHARS = 500
+_ISSUE_REF_RE = re.compile(r"#(?=\d)")
+
+
+def _neutral(text: str) -> str:
+    """No HTML (so the hidden marker can't be forged), no mentions, single line."""
     text = text.replace("<", "&lt;").replace(">", "&gt;").replace("@", "@\u200b")
     return " ".join(text.split())
 
 
+def _clean(text: str, limit: int = _MAX_FIELD_CHARS) -> str:
+    """Neutralize untrusted text shown as Markdown.
+
+    Links and images are defused (``[x](url)`` would hide the real target), and
+    ``#123`` would auto-link to an unrelated issue of the user's repository.
+    """
+    text = _neutral(text).replace("[", r"\[").replace("]", r"\]")
+    text = _ISSUE_REF_RE.sub("#\u200b", text)
+    return text if len(text) <= limit else text[: limit - 1].rstrip() + "\u2026"
+
+
 def _code(text: str) -> str:
-    return f"`{_clean(text).replace('`', chr(39))}`"
+    return f"`{_neutral(text)[:_MAX_FIELD_CHARS].replace('`', chr(39))}`"
 
 
 def _strip_package_prefix(symbol: str) -> str:
@@ -140,6 +157,13 @@ def render(reports: list[PackageReport], language: str = DEFAULT_LANGUAGE) -> st
         out.add(t(lang, "truncated", n=out.skipped))
         out.add("")
     out.add(footer)
-    return "\n".join(out.lines)
+    body = "\n".join(out.lines)
+    if len(body) <= MAX_COMMENT_CHARS:
+        return body
+    # Last resort (many packages, long names): never exceed what GitHub accepts.
+    note = t(lang, "clamped")
+    room = MAX_COMMENT_CHARS - len(footer) - len(note) - 2
+    head = "\n".join(out.lines[:-1])[:room].rsplit("\n", 1)[0]
+    return f"{head}\n{note}\n{footer}"
 
 

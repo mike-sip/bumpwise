@@ -115,3 +115,29 @@ def test_skipped_files_are_listed_next_to_findings():
     assert "Signature changes that affect your code (1)" in body  # findings still shown
     fr = render([report], "fr")
     assert "Changements de signature : ces fichiers n'ont pas pu être analysés : app/bom.py." in fr
+
+
+def test_links_images_and_issue_refs_are_defused():
+    sentence = "See [docs](https://evil.example) ![x](https://track.example/p.png) fixed in #7891"
+    report = _full_report()
+    report.behavior[0] = BehaviorFinding("Config.orm_mode", "renamed", sentence, "2.0", Location("app/models.py", 58), "")
+    body = render([report])
+    assert "[docs](" not in body and r"\[docs\]" in body
+    assert "![x](" not in body
+    assert "#7891" not in body and "#\u200b7891" in body
+
+
+def test_long_untrusted_fields_are_capped():
+    reason = Reason("changelog_fetch_failed", "x" * 5000)
+    report = PackageReport(update=PackageUpdate("a", "1", "2"), behavior_status=BehaviorStatus.NOT_ANALYZED, behavior_reason=reason)
+    line = next(ln for ln in render([report]).splitlines() if "not analyzed" in ln)
+    assert len(line) < 700 and "x…" in line
+
+
+def test_comment_never_exceeds_github_limit_with_many_packages():
+    reports = [PackageReport(update=PackageUpdate(f"pkg{i}-" + "n" * 200, "1", "2"), signature_error=Reason("internal_error", "E" * 400)) for i in range(300)]
+    for lang in ("en", "fr"):
+        body = render(reports, lang)
+        assert len(body) <= MAX_COMMENT_CHARS
+        assert body.startswith(MARKER) and body.rstrip().endswith("</sub>")
+    assert "comment shortened" in render(reports)
