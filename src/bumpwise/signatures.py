@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 
 import willitbreak
@@ -48,13 +49,19 @@ def _provably_missing(change, ref) -> bool:
     return not ref.keywords
 
 
+@dataclass(frozen=True)
+class SignatureCheck:
+    findings: list[SignatureFinding]
+    unparsed: tuple[str, ...] = ()  # files willitbreak skipped (e.g. a UTF-8 BOM), relative to root
+
+
 def check_signatures(
     update: PackageUpdate,
     root: Path,
     *,
     import_name: str | None = None,
     checker: Callable = willitbreak.check,
-) -> list[SignatureFinding]:
+) -> SignatureCheck:
     try:
         outcome = checker(
             update.name, update.old, update.new, top_level_paths(root), import_name=import_name
@@ -69,6 +76,7 @@ def check_signatures(
                 continue
             locations = tuple(Location(_relative(ref.path, root), ref.lineno) for ref in refs)
             findings.append(SignatureFinding(change.qualname, change.kind, change.detail, locations))
-        return findings
+        unparsed = tuple(sorted(_relative(str(path), root) for path, _error in outcome.unparsed))
+        return SignatureCheck(findings, unparsed)
     except Exception as e:
         raise SignatureError(f"{type(e).__name__}: {e}") from e

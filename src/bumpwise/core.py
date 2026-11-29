@@ -17,10 +17,14 @@ from bumpwise.usages import UsageIndex, default_import_name, index_usages
 _MAX_LISTED_UNPARSED = 5
 
 
+def _file_list(paths: list[str] | tuple[str, ...]) -> str:
+    shown = ", ".join(paths[:_MAX_LISTED_UNPARSED])
+    more = " …" if len(paths) > _MAX_LISTED_UNPARSED else ""
+    return f"{shown}{more}"
+
+
 def _unparsed_reason(unparsed: list[str]) -> Reason:
-    shown = ", ".join(unparsed[:_MAX_LISTED_UNPARSED])
-    more = " …" if len(unparsed) > _MAX_LISTED_UNPARSED else ""
-    return Reason("unparsable_files", f"{shown}{more}")
+    return Reason("unparsable_files", _file_list(unparsed))
 
 
 def _internal_error(e: Exception) -> Reason:
@@ -35,9 +39,11 @@ def _analyze_signatures(
 ) -> None:
     kwargs = {} if signature_checker is None else {"checker": signature_checker}
     try:
-        report.signatures = check_signatures(
-            report.update, root, import_name=import_name, **kwargs
-        )
+        result = check_signatures(report.update, root, import_name=import_name, **kwargs)
+        report.signatures = result.findings
+        if result.unparsed:
+            # Files skipped by willitbreak must not read as "no impact".
+            report.signature_error = Reason("skipped_files", _file_list(result.unparsed))
     except SignatureError as e:
         report.signature_error = Reason("signature_tool_error", str(e))
     except Exception as e:  # noqa: BLE001 - run_check never raises for an analysis error

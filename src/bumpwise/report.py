@@ -75,10 +75,14 @@ def _header(reports: list[PackageReport], lang: str) -> str:
 
 
 def _render_package(out: _Lines, report: PackageReport, lang: str) -> None:
-    if report.signature_error:
-        out.add(t(lang, "sig_not_analyzed", reason=_reason(lang, report.signature_error)))
+    error = report.signature_error
+    if error is not None and error.key == "skipped_files":
+        out.add(t(lang, "sig_skipped", files=_clean(error.detail)))
         out.add("")
-    elif report.signatures:
+    elif error is not None:
+        out.add(t(lang, "sig_not_analyzed", reason=_reason(lang, error)))
+        out.add("")
+    if report.signatures:
         out.add(f"**{t(lang, 'sig_heading', n=len(report.signatures))}**")
         for finding in report.signatures:
             symbol = _code(_strip_package_prefix(finding.symbol))

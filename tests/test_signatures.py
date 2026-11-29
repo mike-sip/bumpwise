@@ -39,7 +39,7 @@ def test_maps_breaking_findings_with_relative_paths(tmp_path):
         ],
     )
     chk = fake_checker(outcome)
-    got = check_signatures(PackageUpdate("pydantic", "1.10.13", "2.5.0"), tmp_path, checker=chk)
+    got = check_signatures(PackageUpdate("pydantic", "1.10.13", "2.5.0"), tmp_path, checker=chk).findings
     assert got == [
         SignatureFinding(
             "pydantic.BaseModel.parse_obj", "removed", "removed", (Location("app/models.py", 42),)
@@ -52,7 +52,7 @@ def test_non_breaking_findings_are_ignored(tmp_path):
     ref = Reference(qualname="p.f", path=str(tmp_path / "a.py"), lineno=1, col=0)
     change = Change("p.f", "deprecated", "d", severity="warning")
     outcome = Outcome("p", "1", "2", findings=[Finding(change=change, references=[ref])])
-    got = check_signatures(PackageUpdate("p", "1", "2"), tmp_path, checker=fake_checker(outcome))
+    got = check_signatures(PackageUpdate("p", "1", "2"), tmp_path, checker=fake_checker(outcome)).findings
     assert got == []
 
 
@@ -73,7 +73,7 @@ def test_real_willitbreak_urllib3(tmp_path):
     (tmp_path / "client.py").write_text(
         "from urllib3 import Retry\nr = Retry(total=3, method_whitelist=['GET'])\n"
     )
-    got = check_signatures(PackageUpdate("urllib3", "1.26.18", "2.2.1"), tmp_path)
+    got = check_signatures(PackageUpdate("urllib3", "1.26.18", "2.2.1"), tmp_path).findings
     assert any(f.kind == "parameter-removed" and Location("client.py", 2) in f.locations for f in got)
 
 
@@ -85,7 +85,7 @@ def _new_required_outcome(path, **ref_kwargs):
 
 def test_new_required_satisfied_by_positional_call_is_dropped(tmp_path):
     outcome = _new_required_outcome(str(tmp_path / "a.py"), positional=3)
-    got = check_signatures(PackageUpdate("sa", "1", "2"), tmp_path, checker=fake_checker(outcome))
+    got = check_signatures(PackageUpdate("sa", "1", "2"), tmp_path, checker=fake_checker(outcome)).findings
     assert got == []
 
 
@@ -94,13 +94,13 @@ def test_new_required_satisfied_by_keyword_or_splat_is_dropped(tmp_path):
         outcome = _new_required_outcome(str(tmp_path / "a.py"), **kw)
         got = check_signatures(
             PackageUpdate("sa", "1", "2"), tmp_path, checker=fake_checker(outcome)
-        )
+        ).findings
         assert got == []
 
 
 def test_new_required_omitted_by_call_is_kept(tmp_path):
     outcome = _new_required_outcome(str(tmp_path / "a.py"), positional=0)
-    got = check_signatures(PackageUpdate("sa", "1", "2"), tmp_path, checker=fake_checker(outcome))
+    got = check_signatures(PackageUpdate("sa", "1", "2"), tmp_path, checker=fake_checker(outcome)).findings
     assert [f.symbol for f in got] == ["sa.Table"]
 
 
@@ -110,5 +110,23 @@ def test_relative_reference_path_is_resolved_against_cwd(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     ref = Reference(qualname="p.f", path="proj/app/m.py", lineno=7, col=0)
     outcome = Outcome("p", "1", "2", findings=[Finding(Change("p.f", "removed", "d"), [ref])])
-    got = check_signatures(PackageUpdate("p", "1", "2"), root, checker=fake_checker(outcome))
+    got = check_signatures(PackageUpdate("p", "1", "2"), root, checker=fake_checker(outcome)).findings
     assert got[0].locations == (Location("app/m.py", 7),)
+
+
+def test_files_willitbreak_could_not_parse_are_reported(tmp_path):
+    # e.g. a UTF-8 BOM: willitbreak skips the file, which must not read as "no impact".
+    outcome = Outcome(
+        package="p", old_version="1", new_version="2", findings=[],
+        unparsed=[(str(tmp_path / "app" / "c.py"), "line 1: invalid non-printable character U+FEFF")],
+    )
+    got = check_signatures(PackageUpdate("p", "1", "2"), tmp_path, checker=fake_checker(outcome))
+    assert got.findings == [] and got.unparsed == ("app/c.py",)
+
+
+@pytest.mark.network
+def test_real_willitbreak_reports_bom_file_as_unparsed(tmp_path):
+    source = "from urllib3 import Retry\nr = Retry(total=3, method_whitelist=['GET'])\n"
+    (tmp_path / "c.py").write_text(source, encoding="utf-8-sig")  # writes a UTF-8 BOM
+    got = check_signatures(PackageUpdate("urllib3", "1.26.18", "2.2.1"), tmp_path)
+    assert "c.py" in got.unparsed

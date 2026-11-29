@@ -243,3 +243,15 @@ def test_index_failure_becomes_internal_error_not_exception(tmp_path, monkeypatc
 def test_missing_root_does_not_raise(tmp_path):
     r = run_check(UPDATE, tmp_path / "absent", llm=None)
     assert r.used is False
+
+
+def test_files_skipped_by_willitbreak_make_the_verdict_check(project):
+    def checker(package, old, new, paths, *, import_name=None):
+        return Outcome(
+            package=package, old_version=old, new_version=new, findings=[],
+            unparsed=[(str(project / "a.py"), "line 1: invalid non-printable character U+FEFF")],
+        )
+
+    r = run_check(UPDATE, project, llm=None, signature_checker=checker)
+    assert r.signature_error == Reason("skipped_files", "a.py")
+    assert verdict(r) == Verdict.CHECK

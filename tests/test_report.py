@@ -105,3 +105,13 @@ def test_long_report_is_truncated():  # Review Focus 5
     assert re.search(r"… and \d+ more locations not shown", body)
     assert "<sub>Static analysis + AI" in body
     assert re.search(r"… et \d+ autres emplacements non affichés", render([report], "fr"))
+
+
+def test_skipped_files_are_listed_next_to_findings():
+    report = _full_report()
+    report.signature_error = Reason("skipped_files", "app/bom.py")
+    body = render([report])
+    assert "Signature changes: these files could not be analyzed: app/bom.py." in body
+    assert "Signature changes that affect your code (1)" in body  # findings still shown
+    fr = render([report], "fr")
+    assert "Changements de signature : ces fichiers n'ont pas pu être analysés : app/bom.py." in fr
