@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from pathlib import Path
 
@@ -16,10 +17,34 @@ class SignatureError(Exception):
 
 
 def _relative(path: str, root: Path) -> str:
-    p = Path(path)
-    if p.is_absolute():
-        p = p.relative_to(root)
-    return p.as_posix()
+    """Path of a willitbreak reference relative to ``root``.
+
+    willitbreak reports paths relative to the cwd, so a relative path is resolved against it.
+    """
+    original = Path(path)
+    absolute = original if original.is_absolute() else Path.cwd() / original
+    try:
+        return absolute.resolve().relative_to(root.resolve()).as_posix()
+    except ValueError:
+        return original.as_posix()
+
+
+_PARAM_NAME = re.compile(r"parameter '([^']+)'")
+
+
+def _provably_missing(change, ref) -> bool:
+    """For ``new-required``: does this call provably omit the new required parameter?
+
+    willitbreak flags every call, but the parameter's slot is unknown (e.g. 1.4 ``*args``
+    became named parameters), so a call passing positional arguments cannot be judged.
+    Anything undeterminable is dropped: never a false "cassant".
+    """
+    if not ref.called or ref.positional != 0 or ref.splatted_keywords:
+        return False
+    match = _PARAM_NAME.search(change.detail)
+    if match:
+        return match.group(1) not in ref.keywords
+    return not ref.keywords
 
 
 def check_signatures(
@@ -35,12 +60,13 @@ def check_signatures(
         )
         findings = []
         for finding in outcome.breaking:
-            if not finding.references:
-                continue
-            locations = tuple(
-                Location(_relative(ref.path, root), ref.lineno) for ref in finding.references
-            )
             change = finding.change
+            refs = finding.references
+            if change.kind == "new-required":
+                refs = [r for r in refs if _provably_missing(change, r)]
+            if not refs:
+                continue
+            locations = tuple(Location(_relative(ref.path, root), ref.lineno) for ref in refs)
             findings.append(SignatureFinding(change.qualname, change.kind, change.detail, locations))
         return findings
     except Exception as e:

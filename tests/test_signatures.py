@@ -75,3 +75,40 @@ def test_real_willitbreak_urllib3(tmp_path):
     )
     got = check_signatures(PackageUpdate("urllib3", "1.26.18", "2.2.1"), tmp_path)
     assert any(f.kind == "parameter-removed" and Location("client.py", 2) in f.locations for f in got)
+
+
+def _new_required_outcome(path, **ref_kwargs):
+    ref = Reference(qualname="sa.Table", path=path, lineno=4, col=0, called=True, **ref_kwargs)
+    change = Change("sa.Table", "new-required", "new required parameter 'name'")
+    return Outcome("sa", "1", "2", findings=[Finding(change=change, references=[ref])])
+
+
+def test_new_required_satisfied_by_positional_call_is_dropped(tmp_path):
+    outcome = _new_required_outcome(str(tmp_path / "a.py"), positional=3)
+    got = check_signatures(PackageUpdate("sa", "1", "2"), tmp_path, checker=fake_checker(outcome))
+    assert got == []
+
+
+def test_new_required_satisfied_by_keyword_or_splat_is_dropped(tmp_path):
+    for kw in ({"keywords": frozenset({"name"})}, {"splatted_keywords": True}, {"positional": None}):
+        outcome = _new_required_outcome(str(tmp_path / "a.py"), **kw)
+        got = check_signatures(
+            PackageUpdate("sa", "1", "2"), tmp_path, checker=fake_checker(outcome)
+        )
+        assert got == []
+
+
+def test_new_required_omitted_by_call_is_kept(tmp_path):
+    outcome = _new_required_outcome(str(tmp_path / "a.py"), positional=0)
+    got = check_signatures(PackageUpdate("sa", "1", "2"), tmp_path, checker=fake_checker(outcome))
+    assert [f.symbol for f in got] == ["sa.Table"]
+
+
+def test_relative_reference_path_is_resolved_against_cwd(tmp_path, monkeypatch):
+    root = tmp_path / "proj"
+    (root / "app").mkdir(parents=True)
+    monkeypatch.chdir(tmp_path)
+    ref = Reference(qualname="p.f", path="proj/app/m.py", lineno=7, col=0)
+    outcome = Outcome("p", "1", "2", findings=[Finding(Change("p.f", "removed", "d"), [ref])])
+    got = check_signatures(PackageUpdate("p", "1", "2"), root, checker=fake_checker(outcome))
+    assert got[0].locations == (Location("app/m.py", 7),)
