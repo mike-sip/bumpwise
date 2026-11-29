@@ -1,0 +1,44 @@
+name: bumpwise
+description: Comments on Dependabot and Renovate PRs with the API and behavior changes that hit your code.
+author: bumpwise
+branding:
+  icon: search
+  color: blue
+
+inputs:
+  llm-api-key:
+    description: Anthropic API key for the changelog analysis. Optional; without it only signature changes are analyzed.
+    required: false
+    default: ""
+  fail-on-breaking:
+    description: Fail the job when the verdict is "cassant".
+    required: false
+    default: "false"
+  llm-model:
+    description: Model used for the changelog analysis.
+    required: false
+    default: "claude-opus-5-5"
+  import-names:
+    description: 'Package to import-name mapping when they differ, e.g. "PyYAML=yaml, beautifulsoup4=bs4".'
+    required: false
+    default: ""
+  github-token:
+    description: Token used to read the PR files and post the comment.
+    required: false
+    default: ${{ github.token }}
+
+runs:
+  using: composite
+  steps:
+    - uses: astral-sh/setup-uv@v6
+    - name: Run bumpwise
+      shell: bash
+      run: uv run --project "$ACTION_PATH" --python 3.12 --no-dev --frozen bumpwise action
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        INPUT_LLM_API_KEY: ${{ inputs.llm-api-key }}
+        INPUT_FAIL_ON_BREAKING: ${{ inputs.fail-on-breaking }}
+        INPUT_LLM_MODEL: ${{ inputs.llm-model }}
+        INPUT_IMPORT_NAMES: ${{ inputs.import-names }}
+        INPUT_GITHUB_TOKEN: ${{ inputs.github-token }}
+        WILLITBREAK_CACHE: ${{ runner.temp }}/willitbreak
