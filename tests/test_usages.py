@@ -1,7 +1,14 @@
 from pathlib import Path
 
+import pytest
+
 from bumpwise.models import Location
-from bumpwise.usages import default_import_name, index_usages
+from bumpwise.usages import (
+    default_import_name,
+    index_usages,
+    iter_python_files,
+    top_level_paths,
+)
 
 SRC = '''\
 import pydantic as pd
@@ -89,3 +96,92 @@ def test_unreadable_files_go_to_unparsed(tmp_path, monkeypatch):
     idx = index_usages(tmp_path, "pydantic")
     assert idx.unparsed == ["bad.py"]
     assert "pydantic.BaseModel" in qn(idx)
+
+
+@pytest.mark.parametrize(
+    "dist,module",
+    [
+        ("PyYAML", "yaml"),
+        ("Pillow", "PIL"),
+        ("beautifulsoup4", "bs4"),
+        ("python-dateutil", "dateutil"),
+        ("scikit-learn", "sklearn"),
+        ("PyJWT", "jwt"),
+        ("python-dotenv", "dotenv"),
+        ("protobuf", "google.protobuf"),
+        ("opencv-python", "cv2"),
+        ("opencv_python_headless", "cv2"),
+        ("ruamel.yaml", "ruamel.yaml"),
+        ("attrs", "attr"),
+        ("msgpack-python", "msgpack"),
+        ("PyMuPDF", "fitz"),
+        ("pyserial", "serial"),
+        ("python-magic", "magic"),
+    ],
+)
+def test_default_import_name_known_mappings(dist, module):
+    assert default_import_name(dist) == module
+
+
+def test_dotted_import_name_is_indexed(tmp_path):
+    (tmp_path / "a.py").write_text(
+        "from google.protobuf import message\nimport google.protobuf.json_format as jf\n"
+        "import google.auth\njf.MessageToJson(1)\n"
+    )
+    idx = index_usages(tmp_path, "google.protobuf")
+    assert {u.qualname for u in idx.usages} == {
+        "google.protobuf.message",
+        "google.protobuf.json_format.MessageToJson",
+    }
+
+
+def test_unreadable_directory_is_skipped(tmp_path, monkeypatch):
+    (tmp_path / "locked").mkdir()
+    (tmp_path / "locked" / "x.py").write_text("import pydantic\n")
+    (tmp_path / "ok.py").write_text("import pydantic\npydantic.Field\n")
+    original = Path.iterdir
+
+    def flaky(self):
+        if self.name == "locked":
+            raise PermissionError("denied")
+        return original(self)
+
+    monkeypatch.setattr(Path, "iterdir", flaky)
+    assert [p.name for p in iter_python_files(tmp_path)] == ["ok.py"]
+
+
+def test_missing_root_yields_no_files(tmp_path):
+    assert list(iter_python_files(tmp_path / "absent")) == []
+
+
+def _symlink_dir(link: Path, target: Path) -> None:
+    try:
+        link.symlink_to(target, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("symlinks not supported here")
+
+
+def test_symlinked_directories_are_not_followed(tmp_path):
+    real = tmp_path / "real"
+    real.mkdir()
+    (real / "m.py").write_text("import pydantic\npydantic.Field\n")
+    _symlink_dir(tmp_path / "alias", real)
+    _symlink_dir(real / "loop", tmp_path)  # would loop forever if followed
+    assert [p.relative_to(tmp_path).as_posix() for p in iter_python_files(tmp_path)] == [
+        "real/m.py"
+    ]
+    assert [p.name for p in top_level_paths(tmp_path)] == ["real"]
+    assert len(index_usages(tmp_path, "pydantic").usages) == 1
+
+
+def test_directories_reported_as_symlinks_are_skipped(tmp_path, monkeypatch):
+    """Same rule as above, exercised where the OS cannot create symlinks."""
+    (tmp_path / "real").mkdir()
+    (tmp_path / "alias").mkdir()
+    (tmp_path / "real" / "m.py").write_text("import pydantic\n")
+    (tmp_path / "alias" / "m.py").write_text("import pydantic\n")
+    monkeypatch.setattr(Path, "is_symlink", lambda self: self.name == "alias")
+    assert [p.relative_to(tmp_path).as_posix() for p in iter_python_files(tmp_path)] == [
+        "real/m.py"
+    ]
+    assert [p.name for p in top_level_paths(tmp_path)] == ["real"]

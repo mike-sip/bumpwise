@@ -33,7 +33,8 @@ def top_level_paths(root: Path) -> list[Path]:
         child
         for child in root.iterdir()
         if not (
-            child.is_dir() and (child.name in EXCLUDED_DIRS or child.name.startswith("."))
+            child.is_dir()
+            and (child.is_symlink() or child.name in EXCLUDED_DIRS or child.name.startswith("."))
         )
     )
 
@@ -58,8 +59,29 @@ class UsageIndex:
         return not self.usages
 
 
+_KNOWN_IMPORT_NAMES: dict[str, str] = {
+    "pyyaml": "yaml",
+    "pillow": "PIL",
+    "beautifulsoup4": "bs4",
+    "python-dateutil": "dateutil",
+    "scikit-learn": "sklearn",
+    "pyjwt": "jwt",
+    "python-dotenv": "dotenv",
+    "protobuf": "google.protobuf",
+    "opencv-python": "cv2",
+    "opencv-python-headless": "cv2",
+    "ruamel-yaml": "ruamel.yaml",
+    "attrs": "attr",
+    "msgpack-python": "msgpack",
+    "pymupdf": "fitz",
+    "pyserial": "serial",
+    "python-magic": "magic",
+}
+
+
 def default_import_name(dist_name: str) -> str:
-    return normalize_name(dist_name).replace("-", "_")
+    normalized = normalize_name(dist_name)
+    return _KNOWN_IMPORT_NAMES.get(normalized, normalized.replace("-", "_"))
 
 
 def iter_python_files(root: Path) -> Iterator[Path]:
@@ -68,9 +90,17 @@ def iter_python_files(root: Path) -> Iterator[Path]:
     stack = [root]
     while stack:
         current = stack.pop()
-        for child in current.iterdir():
+        try:
+            children = list(current.iterdir())
+        except OSError:
+            continue  # unreadable directory: skipped
+        for child in children:
             if child.is_dir():
-                if child.name not in EXCLUDED_DIRS and not child.name.startswith("."):
+                if (
+                    not child.is_symlink()
+                    and child.name not in EXCLUDED_DIRS
+                    and not child.name.startswith(".")
+                ):
                     stack.append(child)
             elif child.suffix == ".py":
                 found.append(child)

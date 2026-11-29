@@ -86,7 +86,12 @@ def run_check(
 ) -> PackageReport:
     """Analyze one update. Never raises for an analysis error."""
     import_name = import_name or default_import_name(update.name)
-    index = index_usages(root, import_name)
+    try:
+        index = index_usages(root, import_name)
+    except Exception as e:  # noqa: BLE001 - run_check never raises for an analysis error
+        return PackageReport(
+            update, used=True, signature_error=f"erreur interne : {type(e).__name__}"
+        )
     if index.empty:
         if index.unparsed:
             return PackageReport(update, used=True, signature_error=_unparsed_message(index.unparsed))

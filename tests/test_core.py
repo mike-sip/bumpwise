@@ -52,14 +52,14 @@ def test_unused_package_listed_not_silent(tmp_path):  # Review Focus 1
     (tmp_path / "a.py").write_text("import yaml\nyaml.safe_load('')\n")
     calls = []
     r = run_check(
-        PackageUpdate("pyyaml", "5.4", "6.0"),
+        PackageUpdate("yaml-tools", "5.4", "6.0"),
         tmp_path,
         llm=None,
         signature_checker=lambda *a, **k: calls.append(a),
     )
     assert r.used is False and calls == []  # ni willitbreak ni changelog quand rien n'est importé
     r2 = run_check(
-        PackageUpdate("pyyaml", "5.4", "6.0"),
+        PackageUpdate("yaml-tools", "5.4", "6.0"),
         tmp_path,
         llm=None,
         import_name="yaml",
@@ -214,3 +214,29 @@ def test_http_client_closed_only_if_created(project, monkeypatch):
 
     run_check(UPDATE, project, llm=FakeLLM([]), signature_checker=empty_outcome_checker)
     assert captured[1] is not own and captured[1].is_closed
+
+
+def test_known_import_name_is_used_by_default(tmp_path):
+    (tmp_path / "a.py").write_text("import yaml\nyaml.safe_load('')\n")
+    r = run_check(
+        PackageUpdate("PyYAML", "5.4", "6.0"),
+        tmp_path,
+        llm=None,
+        signature_checker=empty_outcome_checker,
+    )
+    assert r.used is True
+
+
+def test_index_failure_becomes_internal_error_not_exception(tmp_path, monkeypatch):
+    def boom(root, import_name):
+        raise PermissionError("denied")
+
+    monkeypatch.setattr(core, "index_usages", boom)
+    r = run_check(UPDATE, tmp_path, llm=None)
+    assert r.used is True
+    assert r.signature_error == "erreur interne : PermissionError"
+
+
+def test_missing_root_does_not_raise(tmp_path):
+    r = run_check(UPDATE, tmp_path / "absent", llm=None)
+    assert r.used is False
