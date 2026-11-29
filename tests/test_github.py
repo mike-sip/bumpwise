@@ -1,4 +1,3 @@
-import base64
 import json
 
 import httpx
@@ -78,11 +77,22 @@ def test_pr_files_paginates_and_file_at_404():
             )
         if path == "/repos/o/r/contents/req.txt":
             assert request.url.params["ref"] == "abc"
-            content = base64.b64encode("pydantic==2.5.0\né".encode()).decode()
-            return httpx.Response(200, json={"encoding": "base64", "content": content})
+            assert request.headers["Accept"] == "application/vnd.github.raw+json"
+            return httpx.Response(200, content="pydantic==2.5.0\né".encode())
         return httpx.Response(404, json={"message": "Not Found"})
 
     gh, _ = make_gh(handler)
     assert gh.pr_files(7) == ["a.txt", "b.txt", "c.txt"]
     assert gh.file_at("req.txt", "abc") == "pydantic==2.5.0\né"
     assert gh.file_at("missing.txt", "abc") is None
+
+
+def test_file_at_reads_large_file_via_raw_media_type():
+    big = "x==1\n" * 400_000  # ~2.4 MB: the JSON contents API would return no content
+
+    def handler(request):
+        assert request.headers["Accept"] == "application/vnd.github.raw+json"
+        return httpx.Response(200, content=big.encode())
+
+    gh, _ = make_gh(handler)
+    assert gh.file_at("req.txt", "abc") == big

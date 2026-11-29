@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import base64
 from collections.abc import Iterator
 
 import httpx
@@ -47,17 +46,16 @@ class GitHub:
         return [item["filename"] for page in self._pages(f"pulls/{number}/files") for item in page]
 
     def file_at(self, path: str, ref: str) -> str | None:
+        """File contents at ``ref`` (raw media type: no 1 MB limit); None when absent."""
         response = self._client.get(
-            self._url(f"contents/{path}"), headers=self._headers, params={"ref": ref}
+            self._url(f"contents/{path}"),
+            headers={**self._headers, "Accept": "application/vnd.github.raw+json"},
+            params={"ref": ref},
         )
         if response.status_code == 404:
             return None
         response.raise_for_status()
-        data = response.json()
-        content = data.get("content") if isinstance(data, dict) else None
-        if not content or data.get("encoding") != "base64":
-            return None
-        return base64.b64decode(content).decode("utf-8", errors="replace")
+        return response.text
 
     def find_comment(self, number: int, marker: str) -> int | None:
         for page in self._pages(f"issues/{number}/comments"):
