@@ -257,3 +257,20 @@ def test_oversized_member_is_skipped(monkeypatch):
 
     with make_client(handler) as http, pytest.raises(ChangelogError):
         fetch_changelog("pkg", "1.4.50", "2.0.0", http=http)
+
+
+def test_scan_stops_before_advancing_past_cap(monkeypatch):
+    monkeypatch.setattr(changelog_module, "MAX_SCAN_BYTES", 1000)
+    sdist = make_sdist({"pkg-2.0.0/data.bin": "\0" * 5000, "pkg-2.0.0/CHANGES": RST})
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/pypi/pkg/json":
+            return httpx.Response(200, json={"info": {}, "urls": []})
+        if request.url.path == "/pypi/pkg/2.0.0/json":
+            return httpx.Response(
+                200, json={"urls": [{"packagetype": "sdist", "url": "https://x/pkg.tar.gz"}]}
+            )
+        return httpx.Response(200, content=sdist)
+
+    with make_client(handler) as http, pytest.raises(ChangelogError):
+        fetch_changelog("pkg", "1.4.50", "2.0.0", http=http)

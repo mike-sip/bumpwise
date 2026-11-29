@@ -226,7 +226,7 @@ def _changelog_texts(blob: bytes, url: str) -> list[str]:
         else:
             with tarfile.open(fileobj=io.BytesIO(blob), mode="r|*") as tar:
                 for count, member in enumerate(tar):
-                    if count >= MAX_MEMBERS or tar.offset > MAX_SCAN_BYTES:
+                    if count >= MAX_MEMBERS or member.offset_data + member.size > MAX_SCAN_BYTES:
                         break
                     depth = _member_depth(member.name, not member.isfile())
                     stream = tar.extractfile(member) if depth else None
