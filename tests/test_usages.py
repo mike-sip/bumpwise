@@ -185,3 +185,28 @@ def test_directories_reported_as_symlinks_are_skipped(tmp_path, monkeypatch):
         "real/m.py"
     ]
     assert [p.name for p in top_level_paths(tmp_path)] == ["real"]
+
+
+def test_subscripted_base_class_body_is_recorded(tmp_path):
+    (tmp_path / "m.py").write_text(
+        "from pydantic import BaseModel\n\nclass M(BaseModel[int]):\n    class Config:\n        orm_mode = True\n",
+        encoding="utf-8",
+    )
+    assert "pydantic.BaseModel.Config.orm_mode" in qn(index_usages(tmp_path, "pydantic"))
+
+
+def test_star_import_marks_the_package_as_used(tmp_path):
+    (tmp_path / "m.py").write_text("from pydantic import *\n", encoding="utf-8")
+    assert not index_usages(tmp_path, "pydantic").empty
+
+
+def test_line_numbers_survive_form_feeds(tmp_path):
+    (tmp_path / "m.py").write_text("import pydantic\n\x0c\npydantic.BaseModel\n", encoding="utf-8")
+    usage = index_usages(tmp_path, "pydantic").usages[0]
+    assert usage.location.line == 3
+    assert usage.snippet.split("\n")[2] == "pydantic.BaseModel"  # line 3 of the window
+
+
+def test_import_below_its_use_is_resolved(tmp_path):
+    (tmp_path / "m.py").write_text("def f():\n    return pd.BaseModel\n\nimport pydantic as pd\n", encoding="utf-8")
+    assert "pydantic.BaseModel" in qn(index_usages(tmp_path, "pydantic"))
