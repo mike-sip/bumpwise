@@ -38,13 +38,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: <owner>/bumpwise@v1
+      - uses: mike-sip/bumpwise@v1
         with:
           llm-api-key: ${{ secrets.ANTHROPIC_API_KEY }}   # optional
           fail-on-breaking: false                         # default
 ```
 
-Replace `<owner>` with the owner of the Action's repository. Keep the default `GITHUB_TOKEN`: the comment is found again through its author `github-actions[bot]`, and a personal token would create duplicate comments.
+Keep the default `GITHUB_TOKEN`: the comment is found again through its author `github-actions[bot]`, and a personal token would create duplicate comments.
 
 Without an AI key, bumpwise runs in degraded mode: signature changes only.
 
