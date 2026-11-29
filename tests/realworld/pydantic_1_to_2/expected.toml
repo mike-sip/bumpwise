@@ -1,0 +1,8 @@
+package = "pydantic"
+old = "1.10.13"
+new = "2.5.0"
+[signatures]
+required = []
+allowed = []
+[behavior]
+allowed = []
