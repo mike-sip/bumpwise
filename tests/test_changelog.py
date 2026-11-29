@@ -1,0 +1,215 @@
+import io
+import tarfile
+
+import httpx
+import pytest
+from packaging.version import Version
+
+from bumpwise import changelog as changelog_module
+from bumpwise.changelog import (
+    MAX_CHANGELOG_CHARS,
+    Changelog,
+    ChangelogError,
+    ChangelogSection,
+    fetch_changelog,
+    github_repo_from_urls,
+    select_sections,
+    split_sections,
+    version_from_tag,
+)
+
+
+def test_github_repo_from_urls():
+    assert github_repo_from_urls(
+        {"Source": "https://github.com/pydantic/pydantic/tree/main"}, None
+    ) == ("pydantic", "pydantic")
+    assert github_repo_from_urls({"Docs": "https://docs.x.io"}, "https://github.com/a/b.git") == (
+        "a",
+        "b",
+    )
+    assert github_repo_from_urls({}, None) is None
+
+
+def test_version_from_tag():
+    assert version_from_tag("v2.5.0") == Version("2.5.0")
+    assert version_from_tag("sqlalchemy-2.0.23") == Version("2.0.23")
+    assert version_from_tag("rel_2_0_23") == Version("2.0.23")
+    assert version_from_tag("nightly") is None
+
+
+MD = (
+    "# Changelog\n\n## v2.5.0 (2023-11-13)\n- a\n\n## 2.0 \n"
+    "- `orm_mode` renamed to `from_attributes`\n\n## 1.10.13\n- old\n"
+)
+RST = "2.0.1\n=====\n\n- fix\n\n2.0.0\n-----\n\n- big\n\n1.4.50\n======\n- old\n"
+
+
+def test_split_and_select_markdown_and_rst():
+    assert [s.version for s in select_sections(split_sections(MD), "1.10.13", "2.5.0")] == [
+        "2.5.0",
+        "2.0",
+    ]
+    assert [s.version for s in select_sections(split_sections(RST), "1.4.50", "2.0.1")] == [
+        "2.0.1",
+        "2.0.0",
+    ]
+
+
+def test_split_sections_text_excludes_headings():
+    sections = split_sections(RST)
+    assert sections[1] == ChangelogSection("2.0.0", "- big")
+
+
+def test_changelog_text_joins_sections_with_headings():
+    log = Changelog(
+        [ChangelogSection("2.0", "- x"), ChangelogSection("1.9", "- y")], "https://example.org"
+    )
+    assert log.text == "## 2.0\n- x\n\n## 1.9\n- y"
+
+
+PYPI_JSON = {
+    "info": {
+        "project_urls": {"Source": "https://github.com/pydantic/pydantic"},
+        "home_page": None,
+    },
+    "urls": [],
+}
+
+
+def make_client(handler):
+    return httpx.Client(transport=httpx.MockTransport(handler))
+
+
+def test_fetch_prefers_github_releases():
+    seen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        if request.url.path == "/pypi/pydantic/json":
+            return httpx.Response(200, json=PYPI_JSON)
+        if request.url.path == "/repos/pydantic/pydantic/releases":
+            assert request.headers["Authorization"] == "Bearer tok"
+            return httpx.Response(
+                200,
+                json=[
+                    {"tag_name": "v2.6.0b1", "body": "beta"},
+                    {"tag_name": "v2.5.0", "body": "five"},
+                    {"tag_name": "v2.0", "body": None},
+                    {"tag_name": "v1.10.13", "body": "old"},
+                ],
+            )
+        return httpx.Response(404)
+
+    with make_client(handler) as http:
+        result = fetch_changelog("pydantic", "1.10.13", "2.5.0", http=http, github_token="tok")
+    assert [s.version for s in result.sections] == ["2.5.0", "2.0"]
+    assert [s.text for s in result.sections] == ["five", ""]
+    assert "v2.6.0b1" not in result.text and "beta" not in result.text
+    assert result.source_url.startswith("https://api.github.com/repos/pydantic/pydantic/releases")
+    assert [r.url.path for r in seen] == [
+        "/pypi/pydantic/json",
+        "/repos/pydantic/pydantic/releases",
+    ]
+
+
+def make_sdist(members: dict[str, str]) -> bytes:
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+        for name, content in members.items():
+            data = content.encode()
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+    return buf.getvalue()
+
+
+def test_fetch_falls_back_to_sdist_changelog(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    sdist = make_sdist({"pkg-2.0.0/HISTORY.rst": RST, "pkg-2.0.0/docs/readme.txt": "nope"})
+    sdist_url = "https://files.pythonhosted.org/packages/pkg-2.0.0.tar.gz"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path == "/pypi/pkg/json":
+            return httpx.Response(200, json=PYPI_JSON)
+        if path == "/repos/pydantic/pydantic/releases":
+            return httpx.Response(200, json=[])
+        if path == "/pypi/pkg/2.0.0/json":
+            return httpx.Response(
+                200,
+                json={
+                    "urls": [
+                        {"packagetype": "bdist_wheel", "url": "https://x/pkg.whl"},
+                        {"packagetype": "sdist", "url": sdist_url},
+                    ]
+                },
+            )
+        if str(request.url) == sdist_url:
+            return httpx.Response(200, content=sdist)
+        return httpx.Response(404)
+
+    with make_client(handler) as http:
+        result = fetch_changelog("pkg", "1.4.50", "2.0.0", http=http)
+    assert [s.version for s in result.sections] == ["2.0.0"]
+    assert result.sections[0].text == "- big"
+    assert result.source_url == sdist_url
+    assert list(tmp_path.iterdir()) == []  # nothing extracted on disk
+
+
+def test_fetch_raises_when_nothing_found():
+    def empty(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/pypi/pydantic/json":
+            return httpx.Response(200, json=PYPI_JSON)
+        if request.url.path == "/repos/pydantic/pydantic/releases":
+            return httpx.Response(200, json=[])
+        if request.url.path == "/pypi/pydantic/2.0.0/json":
+            return httpx.Response(200, json={"urls": []})
+        return httpx.Response(404)
+
+    with make_client(empty) as http, pytest.raises(ChangelogError):
+        fetch_changelog("pydantic", "1.0", "2.0.0", http=http)
+
+    def rate_limited(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/pypi/pydantic/json":
+            return httpx.Response(200, json=PYPI_JSON)
+        return httpx.Response(403)
+
+    with make_client(rate_limited) as http, pytest.raises(ChangelogError, match="403"):
+        fetch_changelog("pydantic", "1.0", "2.0.0", http=http)
+
+
+def test_network_error_raises_changelog_error():
+    def boom(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("down", request=request)
+
+    with make_client(boom) as http, pytest.raises(ChangelogError):
+        fetch_changelog("pydantic", "1.0", "2.0.0", http=http)
+
+
+def test_too_long_raises():
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/pypi/pydantic/json":
+            return httpx.Response(200, json=PYPI_JSON)
+        return httpx.Response(
+            200, json=[{"tag_name": "v2.0.0", "body": "x" * (MAX_CHANGELOG_CHARS + 1)}]
+        )
+
+    with make_client(handler) as http, pytest.raises(ChangelogError, match="changelog trop long"):
+        fetch_changelog("pydantic", "1.0", "2.0.0", http=http)
+
+
+def test_sdist_over_size_limit_is_refused(monkeypatch):
+    monkeypatch.setattr(changelog_module, "MAX_SDIST_BYTES", 10)
+    sdist = make_sdist({"pkg-2.0.0/CHANGES": RST})
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/pypi/pkg/json":
+            return httpx.Response(200, json={"info": {}, "urls": []})
+        if request.url.path == "/pypi/pkg/2.0.0/json":
+            return httpx.Response(
+                200, json={"urls": [{"packagetype": "sdist", "url": "https://x/pkg.tar.gz"}]}
+            )
+        return httpx.Response(200, content=sdist)
+
+    with make_client(handler) as http, pytest.raises(ChangelogError):
+        fetch_changelog("pkg", "1.4.50", "2.0.0", http=http)
