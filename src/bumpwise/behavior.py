@@ -63,7 +63,7 @@ _JUDGE_SYSTEM = (
 )
 
 _MIN_SENTENCE_CHARS = 12
-_DROP_CHARS = str.maketrans("", "", "`*_‘’“”")
+_DROP_CHARS = str.maketrans("", "", "`*_‘’“”'\"")
 
 
 def _normalize(text: str) -> str:
@@ -90,13 +90,18 @@ def _components(name: str, import_name: str) -> list[str]:
 
 
 def _clean_symbol(symbol: str) -> str:
-    return re.sub(r"\s+", "", symbol.replace("`", "")).removesuffix("()")
+    """`BaseModel.parse_obj(data)` -> `BaseModel.parse_obj`."""
+    return re.sub(r"\(.*\)$", "", re.sub(r"\s+", "", symbol.replace("`", "")))
 
 
 def _sentence_mentions_symbol(item: ChangeItem) -> bool:
+    """The sentence names the symbol's last component as a whole word (min ≠ minimum)."""
     last = _clean_symbol(item.symbol).rsplit(".", 1)[-1]
     needle = _normalize(last)
-    return bool(needle) and needle in _normalize(item.source_sentence)
+    if not needle:
+        return False
+    pattern = rf"(?<![a-z0-9]){re.escape(needle)}(?![a-z0-9])"
+    return re.search(pattern, _normalize(item.source_sentence)) is not None
 
 
 def symbol_matches(symbol: str, qualname: str, import_name: str) -> bool:
