@@ -62,6 +62,7 @@ _JUDGE_SYSTEM = (
     "'tu'. When unsure, answer relevant=false. Refer to snippets only by their index."
 )
 
+_MIN_SENTENCE_CHARS = 12
 _DROP_CHARS = str.maketrans("", "", "`*_‘’“”")
 
 
@@ -71,7 +72,7 @@ def _normalize(text: str) -> str:
 
 def source_is_verbatim(sentence: str, changelog_text: str) -> bool:
     needle = _normalize(sentence)
-    return bool(needle) and needle in _normalize(changelog_text)
+    return len(needle) >= _MIN_SENTENCE_CHARS and needle in _normalize(changelog_text)
 
 
 def _components(name: str, import_name: str) -> list[str]:
@@ -80,9 +81,18 @@ def _components(name: str, import_name: str) -> list[str]:
     return [part for part in name.split(".") if part]
 
 
+def _clean_symbol(symbol: str) -> str:
+    return re.sub(r"\s+", "", symbol.replace("`", "")).removesuffix("()")
+
+
+def _sentence_mentions_symbol(item: ChangeItem) -> bool:
+    last = _clean_symbol(item.symbol).rsplit(".", 1)[-1]
+    needle = _normalize(last)
+    return bool(needle) and needle in _normalize(item.source_sentence)
+
+
 def symbol_matches(symbol: str, qualname: str, import_name: str) -> bool:
-    cleaned = re.sub(r"\s+", "", symbol.replace("`", ""))
-    cleaned = cleaned.removesuffix("()")
+    cleaned = _clean_symbol(symbol)
     wanted = _components(cleaned, import_name)
     have = _components(qualname, import_name)
     if not wanted or len(wanted) > len(have):
@@ -121,6 +131,8 @@ def analyze_behavior(
     seen: set[tuple[str, str, int]] = set()
     for item in extracted.changes:
         if not source_is_verbatim(item.source_sentence, text):
+            continue
+        if not _sentence_mentions_symbol(item):
             continue
         matching = [u for u in index.usages if symbol_matches(item.symbol, u.qualname, import_name)]
         if not matching:

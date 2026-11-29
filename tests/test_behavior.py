@@ -25,6 +25,10 @@ def test_source_is_verbatim_tolerates_whitespace_and_markup():
     assert not source_is_verbatim("", log)
 
 
+def test_source_is_verbatim_rejects_trivial_sentence():
+    assert not source_is_verbatim("removed", "- Field.const removed")
+
+
 @pytest.mark.parametrize(
     "symbol,qualname,ok",
     [
@@ -164,3 +168,15 @@ def test_judgement_error_propagates():
     llm = FakeLLM([ChangeList(changes=[RENAMED]), LLMError("bad")])
     with pytest.raises(LLMError):
         analyze_behavior(LOG, IDX, "pydantic", llm)
+
+
+def test_sentence_about_other_symbol_dropped_without_judge_call():
+    item = ChangeItem(
+        symbol="Config.orm_mode",
+        nature="removed",
+        source_sentence="`Field.const` removed",
+        version="2.0",
+    )
+    llm = FakeLLM([ChangeList(changes=[item])])
+    assert analyze_behavior(LOG, IDX, "pydantic", llm) == []
+    assert len(llm.calls) == 1
