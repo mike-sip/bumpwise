@@ -1,4 +1,5 @@
 import json
+from types import SimpleNamespace
 
 import httpx
 
@@ -50,7 +51,7 @@ def test_cli_passes_options_and_key(tmp_path, monkeypatch):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")
     assert main([*ARGS, str(tmp_path), "--model", "claude-x"]) == 0
     assert isinstance(got["llm"], cli.AnthropicLLM)
-    assert got["llm"]._model == "claude-x"
+    assert got["llm"].model == "claude-x"
 
 
 def test_cli_path_defaults_to_cwd(tmp_path, monkeypatch):
@@ -204,6 +205,16 @@ def test_action_llm_factory_and_import_names(tmp_path):
     env = env_for(tmp_path, INPUT_LLM_API_KEY="k", INPUT_LLM_MODEL="")
     run_action(env, github=pydantic_gh(), llm_factory=factory, checker=checker)
     assert made == [("k", cli.DEFAULT_MODEL)]
+
+
+def test_action_prints_ai_usage_in_logs(tmp_path, capsys):
+    llm = SimpleNamespace(usage_line=lambda: "bumpwise: AI usage 1 input + 2 output tokens")
+    env = env_for(tmp_path, INPUT_LLM_API_KEY="k")
+    run_action(
+        env, github=pydantic_gh(), llm_factory=lambda k, m: llm,
+        checker=lambda update, root, **kw: PackageReport(update),
+    )
+    assert "AI usage 1 input + 2 output tokens" in capsys.readouterr().out
 
 
 def test_action_internal_error_never_fails_ci(tmp_path, capsys):
