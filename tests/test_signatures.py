@@ -125,8 +125,71 @@ def test_files_willitbreak_could_not_parse_are_reported(tmp_path):
 
 
 @pytest.mark.network
-def test_real_willitbreak_reports_bom_file_as_unparsed(tmp_path):
+def test_real_willitbreak_analyzes_bom_file(tmp_path):
     source = "from urllib3 import Retry\nr = Retry(total=3, method_whitelist=['GET'])\n"
     (tmp_path / "c.py").write_text(source, encoding="utf-8-sig")  # writes a UTF-8 BOM
     got = check_signatures(PackageUpdate("urllib3", "1.26.18", "2.2.1"), tmp_path)
-    assert "c.py" in got.unparsed
+    assert got.unparsed == ()
+    assert any(Location("c.py", 2) in f.locations for f in got.findings)
+
+
+def test_bom_files_are_rescanned_and_other_failures_kept(tmp_path, monkeypatch):
+    from willitbreak.usage import ScanResult
+
+    from bumpwise.signatures import _rescan_bom_files
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "bom.py").write_bytes(b"\xef\xbb\xbfimport p\np.f()\n")
+    (tmp_path / "bad.py").write_text("def (:\n")
+    scan = ScanResult(unparsed=[("bom.py", "U+FEFF"), ("bad.py", "syntax"), ("gone.py", "x")])
+    _rescan_bom_files(scan, "p")
+    assert scan.unparsed == [("bad.py", "syntax"), ("gone.py", "x")]
+    assert [(r.qualname, r.path, r.lineno) for r in scan.references] == [("p.f", "bom.py", 2)]
+
+
+def _surface(*params):
+    from willitbreak import Surface, Symbol
+    from willitbreak.surface import Parameter
+
+    symbol = Symbol("sa.Table", "class", tuple(Parameter(n, k, d) for n, k, d in params))
+    return Surface("sa", "2", {"sa.Table": symbol})
+
+
+def test_with_slot_finds_the_positional_slot_or_keyword_only():
+    from bumpwise.signatures import _with_slot
+
+    change = Change("sa.Table", "new-required", "new required parameter 'name'")
+    surface = _surface(("meta", "positional-or-keyword", False), ("name", "positional-or-keyword", False))
+    got = _with_slot(change, surface)
+    assert (got.parameter, got.min_positional, got.when_omitted) == ("name", 2, True)
+    got = _with_slot(change, _surface(("meta", "positional-or-keyword", False), ("name", "keyword-only", False)))
+    assert (got.min_positional, got.when_omitted) == (None, True)
+    assert _with_slot(change, _surface()) == change  # unknown parameter: left as is
+    other = Change("sa.Table", "removed", "removed")
+    assert _with_slot(other, surface) is other
+
+
+def _slotted_outcome(path, slot, **ref_kwargs):
+    ref = Reference(qualname="sa.Table", path=path, lineno=4, col=0, called=True, **ref_kwargs)
+    change = Change(
+        "sa.Table", "new-required", "new required parameter 'name'",
+        parameter="name", min_positional=slot, when_omitted=True,
+    )
+    return Outcome("sa", "1", "2", findings=[Finding(change=change, references=[ref])])
+
+
+@pytest.mark.parametrize(
+    ("slot", "ref_kwargs", "broken"),
+    [
+        (2, {"positional": 1}, True),  # one positional argument, the new one is the second
+        (2, {"positional": 2}, False),
+        (2, {"positional": 1, "keywords": frozenset({"name"})}, False),
+        (2, {"positional": None}, False),  # *args splat: unknowable
+        (None, {"positional": 3}, True),  # keyword-only: positionals never supply it
+        (None, {"positional": 0, "splatted_keywords": True}, False),
+    ],
+)
+def test_new_required_with_known_slot(tmp_path, slot, ref_kwargs, broken):
+    outcome = _slotted_outcome(str(tmp_path / "a.py"), slot, **ref_kwargs)
+    got = check_signatures(PackageUpdate("sa", "1", "2"), tmp_path, checker=fake_checker(outcome)).findings
+    assert bool(got) is broken
