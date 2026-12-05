@@ -39,6 +39,10 @@ def test_source_is_verbatim_rejects_trivial_sentence():
         ("BaseModel.parse_obj", "pydantic.BaseModel", False),
         ("mode", "pydantic.BaseModel.Config.orm_mode", False),
         ("", "pydantic.BaseModel", False),
+        ("Model.dict", "pydantic.*.dict", True),  # method of an object of unknown class
+        ("`Model.dict()`", "pydantic.*.dict", True),
+        ("dict", "pydantic.*.dict", False),  # a bare name is too loose for an unknown class
+        ("Model.json", "pydantic.*.dict", False),
     ],
 )
 def test_symbol_matches(symbol, qualname, ok):
@@ -311,3 +315,11 @@ def test_judge_explains_in_the_comment_language():
 
     assert "in English" in run("en")
     assert "in French" in run("fr")
+
+
+def test_excerpt_keeps_whole_words_only():
+    from bumpwise.behavior import _excerpt
+
+    log = Changelog([ChangelogSection("2.0", "- `get` is removed\n- new target option\n- budget")], "u")
+    idx = UsageIndex([Usage("pydantic.*.get", Location("a.py", 1), "x.get()")], [])
+    assert _excerpt(log, idx, "pydantic").text == "## 2.0\n- `get` is removed"

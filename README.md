@@ -119,10 +119,10 @@ marked. Static analysis alone (no AI key), today:
 |---|---|
 | Breaks found | 4 / 19 (21 %) |
 | False alarms | 0 |
-| Missed breaks whose symbol the changelog or migration guide names | 10 |
+| Missed breaks whose symbol the changelog or migration guide names | 15 |
 
-Those 10 are what the AI part can catch on top, at best; the other 5 are methods called
-on objects the library returns (`df.append(...)`, `engine.execute(...)`), not tracked yet.
+Those 15 are what the AI part can catch on top, at best: every missed break is at least
+shown to it. How many it really confirms has not been measured yet.
 Run it yourself (network needed; the AI part runs, and is billed, if `ANTHROPIC_API_KEY` is set):
 
 ```
@@ -137,7 +137,7 @@ uv run python bench/run.py
 - The analysis does not replace your tests, and does not propose automatic fixes.
 - A newly required parameter is reported when the call provably omits it (neither named nor passed positionally); calls that unpack `*args` or `**kwargs` are not judged.
 - Behavior changes are only found if the changelog (GitHub releases or the packaged changelog file) or, for a major upgrade, a migration guide in the package's GitHub repository mentions them. Guides are read from the default branch; guides hosted only on a docs site are not seen.
-- Methods called on objects returned by the library (`df.append(...)`) are not tracked.
+- Methods called on objects returned by the library (`df.append(...)`) are only seen by the AI part, from the changelog: static analysis does not know the object's class. A variable is followed through the whole file, ignoring scopes.
 - willitbreak is in beta; its version is pinned.
 
 ## License
