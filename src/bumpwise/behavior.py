@@ -11,7 +11,7 @@ from bumpwise.changelog import Changelog, ChangelogSection
 from bumpwise.i18n import DEFAULT_LANGUAGE
 from bumpwise.llm import LLM
 from bumpwise.models import BehaviorFinding
-from bumpwise.usages import Usage, UsageIndex
+from bumpwise.usages import UNKNOWN_CLASS, Usage, UsageIndex
 
 
 class ChangeItem(pydantic.BaseModel):
@@ -115,7 +115,13 @@ def symbol_matches(symbol: str, qualname: str, import_name: str) -> bool:
     cleaned = _clean_symbol(symbol)
     wanted = _components(cleaned, import_name)
     have = _components(qualname, import_name)
-    if not wanted or len(wanted) > len(have):
+    if not wanted:
+        return False
+    if UNKNOWN_CLASS in have:
+        # Method of an object whose class is unknown: only the method name can match;
+        # the AI judgement then decides from the code around it.
+        return len(wanted) > 1 and wanted[-1] == have[-1]
+    if len(wanted) > len(have):
         return False
     return have[-len(wanted) :] == wanted
 
@@ -177,9 +183,14 @@ def _excerpt(changelog: Changelog, index: UsageIndex, import_name: str) -> Chang
         if (parts := _components(u.qualname, import_name))
     }
     names.discard("")
+    if not names:
+        return Changelog([], changelog.source_url)
+    # Whole words only, like _sentence_mentions_symbol: `get` must not keep "target".
+    alternatives = "|".join(re.escape(n) for n in sorted(names))
+    word = re.compile(rf"(?<![a-z0-9])(?:{alternatives})(?![a-z0-9])")
     sections = []
     for section in changelog.sections:
-        kept = [b for b in _blocks(section.text) if any(n in _normalize(b) for n in names)]
+        kept = [b for b in _blocks(section.text) if word.search(_normalize(b))]
         if kept:
             sections.append(ChangelogSection(section.version, "\n".join(kept)))
     return Changelog(sections, changelog.source_url)
