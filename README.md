@@ -10,13 +10,13 @@ One comment per PR, updated on every run. When in doubt, bumpwise says "to check
 🔍 bumpwise — pydantic 1.10.13 → 2.5.0        Verdict: ⚠️ breaking
 
 Signature changes that affect your code (1)
-- app/models.py:42 — `BaseModel.parse_obj` : removed
+- app/settings.py:3 — `BaseSettings` : class no longer exists
 
 Behavior changes to check (1)
 - app/models.py:10 — `Field` : “raise `TypeError` in `Field` and `PrivateAttr`” (changelog v2.0a4)
   - 💡 You call `Field` with `regex`, removed in v2: use `pattern` instead.
 
-Nothing else in the changelog concerns the symbols you use.
+Nothing else in the changelog or migration guide concerns the symbols you use.
 <sub>Static analysis + AI; does not replace your tests.</sub>
 ```
 
@@ -90,7 +90,44 @@ Options: `--import-name`, `--model`, `--language`, `--fail-on-breaking`. The AI 
 
 ## What is sent to the AI provider
 
-Only if you provide a key: the changelog entries that name a symbol your code uses, and 7-line snippets of your code around those usages (with file paths and line numbers). Nothing else. Without a key, nothing leaves the CI.
+Only if you provide a key: the changelog and migration guide entries that name a symbol your code uses, and 7-line snippets of your code around those usages (with file paths and line numbers). Nothing else. Without a key, nothing leaves the CI.
+
+## Cost
+
+The AI part is billed to your Anthropic key, per PR: one call to extract the relevant
+changelog entries, one to judge them against your code, and only when the changelog names
+a symbol you use (otherwise no call at all). The job log prints the tokens used and an
+estimate, e.g. `bumpwise: AI usage 5210 input + 640 output tokens (about $0.0336 with claude-opus-5-5)`.
+
+To pay less, pick a cheaper model:
+
+```yaml
+with:
+  llm-model: claude-sonnet-5-5   # about half the price of the default
+```
+
+A Claude Pro/Max subscription cannot be used instead of an API key: Anthropic does not
+allow third-party tools to use claude.ai logins.
+
+## Accuracy
+
+`bench/` holds small projects with known breaking upgrades (pydantic 2, SQLAlchemy 2,
+numpy 2, pandas 2, urllib3 2) and one harmless upgrade; every line that really breaks is
+marked. Static analysis alone (no AI key), today:
+
+| | |
+|---|---|
+| Breaks found | 4 / 19 (21 %) |
+| False alarms | 0 |
+| Missed breaks whose symbol the changelog or migration guide names | 10 |
+
+Those 10 are what the AI part can catch on top, at best; the other 5 are methods called
+on objects the library returns (`df.append(...)`, `engine.execute(...)`), not tracked yet.
+Run it yourself (network needed; the AI part runs, and is billed, if `ANTHROPIC_API_KEY` is set):
+
+```
+uv run python bench/run.py
+```
 
 ## Limitations
 
@@ -98,8 +135,9 @@ Only if you provide a key: the changelog entries that name a symbol your code us
 - Dependabot and Renovate PRs only, not hand-written upgrades.
 - Dependency files over 100 MB (GitHub contents API limit) are not read; a warning is printed in the logs.
 - The analysis does not replace your tests, and does not propose automatic fixes.
-- A newly required parameter is only reported when the call clearly omits it (call without positional arguments), so some breaks of that kind are not reported.
-- Behavior changes are only found if the changelog (GitHub releases or the packaged changelog file) mentions them; changes documented only in a migration guide are not seen.
+- A newly required parameter is reported when the call provably omits it (neither named nor passed positionally); calls that unpack `*args` or `**kwargs` are not judged.
+- Behavior changes are only found if the changelog (GitHub releases or the packaged changelog file) or, for a major upgrade, a migration guide in the package's GitHub repository mentions them. Guides are read from the default branch; guides hosted only on a docs site are not seen.
+- Methods called on objects returned by the library (`df.append(...)`) are not tracked.
 - willitbreak is in beta; its version is pinned.
 
 ## License

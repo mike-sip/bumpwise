@@ -36,3 +36,4 @@ testpaths = ["tests"]
 
 [tool.ruff]
 line-length = 100
+extend-exclude = ["bench/cases"]  # deliberately broken sample code
