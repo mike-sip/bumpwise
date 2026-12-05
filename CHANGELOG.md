@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+### Features
+
+- **Migration guides**: for a major upgrade, migration guides and "what's new" pages found in the package's GitHub repository are read along with the changelog. Findings from them are labeled "migration guide".
+- **AI cost in the logs**: tokens used and an estimated price are printed after each run.
+- **Benchmark** (`bench/`): projects with known breaking upgrades, scored for breaks found, missed and false alarms.
+
+### Fixes
+
+- Files starting with a UTF-8 BOM are now analyzed instead of being listed as "to check".
+- A newly required parameter is now reported when the call passes too few positional arguments or when the parameter is keyword-only, not only for calls without arguments.
+
 ## 1.0.0 — 2026-11-29
 
 First release.

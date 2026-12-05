@@ -82,3 +82,22 @@ def test_fake_llm_replays_in_order_and_records_calls():
 def test_malformed_json_becomes_llm_error():
     with pytest.raises(LLMError):
         AnthropicLLM("k", client=StubClient(exc=ValueError("Expecting value"))).parse(system="s", user="u", schema=Out)
+
+
+def test_usage_is_accumulated_and_priced():
+    usage = SimpleNamespace(input_tokens=1_000_000, output_tokens=100_000)
+    result = SimpleNamespace(stop_reason="end_turn", parsed_output=Out(ok=True), usage=usage)
+    llm = AnthropicLLM("k", client=StubClient(result=result))
+    llm.parse(system="s", user="u", schema=Out)
+    llm.parse(system="s", user="u", schema=Out)
+    assert (llm.input_tokens, llm.output_tokens) == (2_000_000, 200_000)
+    assert llm.usage_line().endswith("(about $12.0000 with claude-opus-5-5)")
+
+
+def test_refused_call_is_still_counted_and_unknown_model_has_no_price():
+    usage = SimpleNamespace(input_tokens=10, output_tokens=5)
+    result = SimpleNamespace(stop_reason="refusal", parsed_output=None, usage=usage)
+    llm = AnthropicLLM("k", model="m-x", client=StubClient(result=result))
+    with pytest.raises(LLMError):
+        llm.parse(system="s", user="u", schema=Out)
+    assert llm.usage_line() == "bumpwise: AI usage 10 input + 5 output tokens"

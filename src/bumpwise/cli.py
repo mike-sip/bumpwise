@@ -59,6 +59,8 @@ def _check(args: argparse.Namespace) -> int:
         language=args.language,
     )
     print(render([report], args.language))
+    if llm is not None:
+        print(llm.usage_line(), file=sys.stderr)
     if args.fail_on_breaking and verdict(report) == Verdict.BREAKING:
         return 2
     return 0
@@ -136,6 +138,8 @@ def run_action(
             for update in updates
         ]
         github.upsert_comment(number, render(reports, language))
+        if usage_line := getattr(llm, "usage_line", None):
+            print(usage_line())
         failing = env.get("INPUT_FAIL_ON_BREAKING", "").lower() == "true"
         return 2 if failing and overall_verdict(reports) == Verdict.BREAKING else 0
     except Exception as e:  # noqa: BLE001 - never fail the user's CI on our own error

@@ -6,6 +6,7 @@ import re
 
 from bumpwise.i18n import DEFAULT_LANGUAGE, t
 from bumpwise.models import (
+    GUIDE_LABEL,
     BehaviorStatus,
     PackageReport,
     Reason,
@@ -24,6 +25,12 @@ _SEPARATOR = " " * 8
 _MAX_FIELD_CHARS = 500
 _MAX_EXPLANATION_CHARS = 300
 _ISSUE_REF_RE = re.compile(r"#(?=\d)")
+
+
+def _source(version: str, lang: str) -> str:
+    if version == GUIDE_LABEL:
+        return t(lang, "beh_source_guide")
+    return t(lang, "beh_source", version=_clean(version))
 
 
 def _neutral(text: str) -> str:
@@ -116,7 +123,7 @@ def _render_package(out: _Lines, report: PackageReport, lang: str) -> None:
             line = (
                 f"- {_clean(item.location.path)}:{item.location.line} — {_code(item.symbol)}"
                 f" : {t(lang, 'beh_quote', sentence=_clean(item.source_sentence))}"
-                f" (changelog v{_clean(item.version)})"
+                f" ({_source(item.version, lang)})"
             )
             explanation = _clean(item.explanation, limit=_MAX_EXPLANATION_CHARS)
             if explanation:

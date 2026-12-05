@@ -29,7 +29,7 @@ def test_english_is_the_default_layout():
     assert "- app/models.py:42 — `BaseModel.parse_obj` : removed → `model_validate()`" in body
     assert "Behavior changes to check (1)" in body
     assert "- app/models.py:58 — `Config.orm_mode` : “renamed to from_attributes” (changelog v2.0)" in body
-    assert "Nothing else in the changelog concerns the symbols you use." in body
+    assert "Nothing else in the changelog or migration guide concerns the symbols you use." in body
     assert "<sub>Static analysis + AI; does not replace your tests.</sub>" in body
 
 
@@ -39,7 +39,7 @@ def test_french_layout_matches_spec():
     assert "Changements de signature qui touchent ton code (1)" in body
     assert "Changements de comportement à vérifier (1)" in body
     assert "- app/models.py:58 — `Config.orm_mode` : « renamed to from_attributes » (changelog v2.0)" in body
-    assert "Rien d'autre dans le changelog ne concerne les symboles que tu utilises." in body
+    assert "Rien d'autre dans le changelog ou le guide de migration ne concerne les symboles que tu utilises." in body
     assert "<sub>Analyse statique + IA ; ne remplace pas tes tests.</sub>" in body
 
 
@@ -159,3 +159,13 @@ def test_empty_explanation_adds_no_line():
     lines = render([_full_report()]).splitlines()
     i = next(n for n, line in enumerate(lines) if "`Config.orm_mode`" in line)
     assert "💡" not in lines[i + 1]
+
+
+def test_migration_guide_findings_name_the_guide_not_a_version():
+    report = _full_report()
+    report.behavior[0] = BehaviorFinding(
+        "Config.orm_mode", "renamed", "renamed to from_attributes", "migration guide",
+        Location("app/models.py", 58), "",
+    )
+    assert "(migration guide)" in render([report]) and "vmigration" not in render([report])
+    assert "(guide de migration)" in render([report], "fr")
