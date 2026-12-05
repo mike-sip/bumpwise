@@ -6,10 +6,12 @@
 
 - **Migration guides**: for a major upgrade, migration guides and "what's new" pages found in the package's GitHub repository are read along with the changelog. Findings from them are labeled "migration guide".
 - **AI cost in the logs**: tokens used and an estimated price are printed after each run.
+- **Methods of library objects**: calls such as `df.append(...)` on `df = pd.read_csv(...)`, or `conn.execute(...)` in `with engine.connect() as conn`, are now matched against the changelog. When the class is unknown, only a changelog entry naming `SomeClass.method` can match, and the AI judges it from the code.
 - **Benchmark** (`bench/`): projects with known breaking upgrades, scored for breaks found, missed and false alarms.
 
 ### Fixes
 
+- Only changelog entries naming a used symbol as a whole word are sent to the AI (`get` no longer keeps entries about "target").
 - Files starting with a UTF-8 BOM are now analyzed instead of being listed as "to check".
 - A newly required parameter is now reported when the call passes too few positional arguments or when the parameter is keyword-only, not only for calls without arguments.
 

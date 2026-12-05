@@ -210,3 +210,42 @@ def test_line_numbers_survive_form_feeds(tmp_path):
 def test_import_below_its_use_is_resolved(tmp_path):
     (tmp_path / "m.py").write_text("def f():\n    return pd.BaseModel\n\nimport pydantic as pd\n", encoding="utf-8")
     assert "pydantic.BaseModel" in qn(index_usages(tmp_path, "pydantic"))
+
+
+INSTANCES = """\
+import pandas as pd
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+
+def run(path):
+    with engine.connect() as conn:
+        conn.execute("SELECT 1")
+    df = pd.read_csv(path)
+    df = df.append({}, ignore_index=True)
+    frame = pd.DataFrame()
+    frame.iteritems()
+    pd.read_csv(path).dropna().to_csv("x")
+    Session().query(1)
+    text = "a".upper()
+
+engine = create_engine("sqlite://")
+Session = sessionmaker(bind=engine)
+"""
+
+
+def test_methods_of_package_objects_are_indexed(tmp_path):
+    (tmp_path / "m.py").write_text(INSTANCES)
+    pandas = index_usages(tmp_path, "pandas")
+    assert {(u.qualname, u.location.line) for u in pandas.usages} >= {
+        ("pandas.*.append", 9),
+        ("pandas.DataFrame.iteritems", 11),  # constructor: the class is known
+        ("pandas.*.dropna", 12),
+        ("pandas.*.to_csv", 12),
+    }
+    assert not any(u.qualname.endswith(".upper") for u in pandas.usages)
+    sqlalchemy = index_usages(tmp_path, "sqlalchemy")
+    assert {(u.qualname, u.location.line) for u in sqlalchemy.usages} >= {
+        ("sqlalchemy.*.connect", 6),  # engine is assigned below its use
+        ("sqlalchemy.*.execute", 7),
+        ("sqlalchemy.*.query", 13),
+    }
