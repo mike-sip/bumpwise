@@ -110,6 +110,7 @@ def test_fetch_prefers_github_releases():
         "/pypi/pydantic/json",
         "/repos/pydantic/pydantic/releases",
         "/pypi/pydantic/2.5.0/json",  # sdist changelog is also looked up, then merged
+        "/repos/pydantic/pydantic/git/trees/HEAD",  # major bump: migration guides looked up
     ]
 
 
@@ -369,3 +370,78 @@ def test_merge_keeps_an_entry_written_by_both_sources_once():
     text = merged.sections[0].text
     assert text.count("regex_engine") == 1
     assert "Only in the release notes" in text and "Rename orm_mode to from_attributes" in text
+
+
+def test_guide_paths_prefer_the_major_version():
+    paths = [
+        "doc/build/changelog/migration_14.rst",
+        "doc/build/changelog/migration_20.rst",
+        "doc/build/changelog/migration_21.rst",
+        "doc/source/numpy_2_0_migration_guide.rst",
+        "doc/source/whatsnew/v1.5.2.rst",
+        "doc/source/whatsnew/v2.0.0.rst",
+        "docs/migration.md",
+        "tests/migration_20.rst",
+        "src/migrate.py",
+    ]
+    assert changelog_module.guide_paths(paths, 2) == [
+        "doc/source/whatsnew/v2.0.0.rst",
+        "doc/build/changelog/migration_20.rst",
+    ]
+    assert changelog_module.guide_paths(["docs/migration.md", "docs/upgrading-3.md"], 2) == [
+        "docs/migration.md"
+    ]
+    assert changelog_module.guide_paths(["README.md", "docs/index.rst"], 2) == []
+
+
+def _guide_handler(releases, tree, guide="", status=200):
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path == "/pypi/pydantic/json":
+            return httpx.Response(200, json=PYPI_JSON)
+        if path == "/repos/pydantic/pydantic/releases":
+            return httpx.Response(200, json=releases)
+        if path == "/repos/pydantic/pydantic/git/trees/HEAD":
+            return httpx.Response(status, json={"tree": [{"path": p, "type": "blob"} for p in tree]})
+        if path == "/pydantic/pydantic/HEAD/docs/migration.md":
+            return httpx.Response(200, text=guide)
+        return httpx.Response(404)
+
+    return handler
+
+
+def test_major_bump_appends_the_migration_guide():
+    handler = _guide_handler(
+        [{"tag_name": "v2.0", "body": "five"}], ["docs/migration.md"], "orm_mode renamed"
+    )
+    with make_client(handler) as http:
+        result = fetch_changelog("pydantic", "1.10.13", "2.0", http=http)
+    assert [(s.version, s.text) for s in result.sections] == [
+        ("2.0", "five"),
+        ("migration guide", "orm_mode renamed"),
+    ]
+
+
+def test_guide_alone_is_enough_and_its_errors_are_ignored():
+    handler = _guide_handler([], ["docs/migration.md"], "orm_mode renamed")
+    with make_client(handler) as http:
+        result = fetch_changelog("pydantic", "1.10.13", "2.0", http=http)
+    assert [s.version for s in result.sections] == ["migration guide"]
+
+    handler = _guide_handler([{"tag_name": "v2.0", "body": "five"}], [], status=500)
+    with make_client(handler) as http:
+        result = fetch_changelog("pydantic", "1.10.13", "2.0", http=http)
+    assert [s.version for s in result.sections] == ["2.0"]
+
+
+def test_minor_bump_does_not_look_for_guides():
+    seen = []
+    inner = _guide_handler([{"tag_name": "v1.10.13", "body": "x"}], ["docs/migration.md"], "g")
+
+    def handler(request):
+        seen.append(request.url.path)
+        return inner(request)
+
+    with make_client(handler) as http:
+        fetch_changelog("pydantic", "1.10.12", "1.10.13", http=http)
+    assert "/repos/pydantic/pydantic/git/trees/HEAD" not in seen

@@ -12,6 +12,10 @@ def normalize_name(name: str) -> str:
     return re.sub(r"[-_.]+", "-", name).lower()
 
 
+# Changelog section label of a migration guide, shown instead of a version.
+GUIDE_LABEL = "migration guide"
+
+
 @dataclass(frozen=True)
 class PackageUpdate:
     name: str

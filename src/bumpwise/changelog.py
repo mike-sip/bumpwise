@@ -12,6 +12,8 @@ from dataclasses import dataclass
 import httpx
 from packaging.version import InvalidVersion, Version
 
+from bumpwise.models import GUIDE_LABEL
+
 MAX_CHANGELOG_CHARS = 400_000
 MAX_SDIST_BYTES = 50 * 1024 * 1024
 MAX_RELEASE_PAGES = 3
@@ -28,6 +30,9 @@ _GITHUB_NON_REPO_OWNERS = frozenset({"sponsors", "orgs", "marketplace", "apps", 
 _SOURCE_KEY_RE = re.compile(r"source|repo|code|github", re.IGNORECASE)
 _CHANGELOG_NAME_RE = re.compile(r"^(CHANGELOG|CHANGES|HISTORY|NEWS)(\.\w+)?$", re.IGNORECASE)
 _MAX_MEMBER_DEPTH = 3
+MAX_GUIDES = 2
+_GUIDE_NAME_RE = re.compile(r"migrat|upgrad|porting|whats-?new", re.IGNORECASE)
+_GUIDE_EXTENSIONS = (".md", ".rst", ".txt")
 MAX_MEMBER_BYTES = 5 * 1024 * 1024
 MAX_TOTAL_BYTES = 10 * 1024 * 1024
 MAX_MEMBERS = 10_000
@@ -307,6 +312,68 @@ def _merge(parts: list[tuple[list[ChangelogSection], str]]) -> Changelog:
     return Changelog(merged, " + ".join(source for _, source in parts))
 
 
+def _mentions_major(name: str, major: int) -> bool:
+    """`migration_20.rst`, `numpy_2_0_migration_guide.rst`, `v2.0.0.rst` for 2; not `v1.5.2`."""
+    return re.search(rf"(?<![\d.]){major}(?:[._-]?0)*(?!\d)", name) is not None
+
+
+def guide_paths(paths: list[str], major: int) -> list[str]:
+    """Migration guides for `major` in a repository tree, most specific first.
+
+    Guides naming the major version win; a generic `migration.md` is only a fallback.
+    """
+    numbered, generic = [], []
+    for path in paths:
+        parts = path.lower().split("/")
+        name = parts[-1]
+        if not name.endswith(_GUIDE_EXTENSIONS) or any("test" in p for p in parts):
+            continue
+        if not _GUIDE_NAME_RE.search("/".join(parts[-2:])):
+            continue
+        if _mentions_major(name, major):
+            numbered.append(path)
+        elif not re.search(r"\d", name) and _GUIDE_NAME_RE.search(name):
+            generic.append(path)
+    numbered.sort(key=lambda p: (len(p), p))
+    return numbered[:MAX_GUIDES] if numbered else sorted(generic, key=len)[:1]
+
+
+def _guide_sections(
+    http: httpx.Client, owner: str, repo: str, major: int, github_token: str | None
+) -> list[ChangelogSection]:
+    """Migration guides of the default branch; best effort, any error means none."""
+    # shortcut: guides are read from the default branch, not the release tag; a guide
+    # rewritten for a later major after this one is missed. Upgrade: read the tag's tree.
+    headers = {"Accept": "application/vnd.github+json"}
+    if github_token:
+        headers["Authorization"] = f"Bearer {github_token}"
+    try:
+        tree = _get_json(
+            http,
+            f"https://api.github.com/repos/{owner}/{repo}/git/trees/HEAD",
+            params={"recursive": "1"},
+            headers=headers,
+        )
+        entries = tree.get("tree", []) if isinstance(tree, dict) else []
+        paths = [str(e.get("path")) for e in entries if isinstance(e, dict) and e.get("type") == "blob"]
+        sections = []
+        for path in guide_paths(paths, major):
+            url = f"https://raw.githubusercontent.com/{owner}/{repo}/HEAD/{path}"
+            data = _download_limited(http, url)
+            if len(data) <= MAX_MEMBER_BYTES:
+                sections.append(ChangelogSection(GUIDE_LABEL, _decode(data)))
+        return sections
+    except ChangelogError:
+        return []
+
+
+def _is_major_bump(old: str, new: str) -> bool:
+    try:
+        return Version(new).major > Version(old).major
+    except InvalidVersion:
+        return False
+
+
 def fetch_changelog(
     package: str,
     old: str,
@@ -344,14 +411,21 @@ def fetch_changelog(
     except ChangelogError as exc:
         first_error = first_error or exc
 
-    found = _merge(parts) if parts else None
-    if found is None:
-        reason = f" ({first_error})" if first_error else ""
-        raise ChangelogError(f"{package} {old} → {new}{reason}", key="changelog_not_found")
-
+    found = _merge(parts) if parts else Changelog([], "")
     total = sum(len(s.text) for s in found.sections)
     if total > MAX_CHANGELOG_CHARS:
         raise ChangelogError(
             f"{total}, max {MAX_CHANGELOG_CHARS}", key="changelog_too_long"
         )
+
+    # A major release often documents its breaking changes only in a migration guide.
+    if repo is not None and _is_major_bump(old, new):
+        for guide in _guide_sections(http, *repo, Version(new).major, github_token):
+            if total + len(guide.text) <= MAX_CHANGELOG_CHARS:  # a guide never costs the changelog
+                found = Changelog(found.sections + [guide], found.source_url)
+                total += len(guide.text)
+
+    if not found.sections:
+        reason = f" ({first_error})" if first_error else ""
+        raise ChangelogError(f"{package} {old} → {new}{reason}", key="changelog_not_found")
     return found
